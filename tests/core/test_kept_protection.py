@@ -165,8 +165,12 @@ def test_pdf_a_says_it_cant_be_encrypted(protected, tmp_path, capsys):
     if ghostscript.find() is None:
         pytest.skip("Ghostscript isn't installed")
     out = tmp_path / "out.pdf"
+    # (review 2026-12-11, finding 9: refused before anything is written, unless --no-protect)
+    code, _result = _run(capsys, "save-as-standard", str(protected), "--out", str(out), "--password", PASSWORD,
+                         "--standard", "pdfa")
+    assert code != 0 and not out.exists()
     code, result = _run(capsys, "save-as-standard", str(protected), "--out", str(out), "--password", PASSWORD,
-                        "--standard", "pdfa")
+                        "--standard", "pdfa", "--no-protect")
     assert code == 0, result
     assert any("can't be encrypted" in note for note in result["notes"])
 
@@ -192,3 +196,26 @@ def test_split_and_page_pictures_never_write_over_files_unasked(protected, tmp_p
     code, _result = _run(capsys, "export", str(protected), "--out", str(pictures), "--format", "png", "--password",
                          PASSWORD)
     assert code != 0 and one.read_bytes() == b"MARKER"
+
+
+def test_combine_takes_the_inputs_password_and_keeps_it(protected, tmp_path, capsys, monkeypatch):
+    """Review 2026-12-11: combine had no password option, so a PDF with an open password couldn't be
+    combined from the command line."""
+    out = tmp_path / "combined.pdf"
+    plain = make_text_pdf(tmp_path / "plain.pdf")
+    code, _result = _run(capsys, "combine", str(protected), str(plain), "--out", str(out))
+    assert code != 0 and not out.exists()
+    monkeypatch.setenv("PPDF_PW", PASSWORD)
+    code, result = _run(capsys, "combine", str(protected), str(plain), "--out", str(out),
+                        "--files-password", "env:PPDF_PW")
+    assert code == 0, result
+    assert _needs_password(out)  # (the input needed one: so does the combined file)
+    with pymupdf.open(out) as doc:
+        assert doc.authenticate(PASSWORD) and doc.page_count >= 2
+
+
+def test_info_with_a_password_says_whether_the_file_has_one(tmp_path, capsys):
+    """Review 2026-12-11: info --password on a PDF without a password said it was protected."""
+    plain = make_text_pdf(tmp_path / "plain.pdf")
+    code, result = _run(capsys, "info", str(plain), "--password", "whatever")
+    assert code == 0 and result["protected"] is False

@@ -132,6 +132,7 @@ def assert_removed(doc: pymupdf.Document) -> None:
     after = sanitized(doc)
     assert pixel(after, 0) == (255, 255, 255)
     assert not holds(after, "HIDDENIMG")
+    assert not holds(after, "(L2)") and not holds(after, "(L1)")  # (the layers' names go too: review 2026-12-11)
     assert "VISIBLE" in after[0].get_text()
 
 
@@ -300,3 +301,22 @@ def test_what_planetpdf_hides_is_still_counted_hidden(monkeypatch):
     monkeypatch.setattr(ocg.Layers, "hidden", lambda self, value: False)
     with pytest.raises(LayerError, match="hidden picture on page 1"):
         remove_hidden_layers(one_hidden_picture())
+
+
+def test_layer_names_and_group_labels_in_separate_objects_leave_the_file():
+    """Review 2026-12-11: after Sanitize a hidden layer's object stayed with its name
+    ("<</Type/OCG/Name(L2 off)>>"), which can say what was hidden."""
+    pdf = Pdf()
+    l1 = pdf.add("<< /Type /OCG /Name (Public) >>")
+    l2 = pdf.add("<< /Type /OCG /Name (Salaries 2026) /Usage << /CreatorInfo << /Creator (HR) >> >> >>")
+    order = pdf.add(f"[ (Finance group) {pdf.ref(l1)} {pdf.ref(l2)} ]")
+    config = pdf.add(f"<< /Name (Default view) /ON [{pdf.ref(l1)}] /OFF [{pdf.ref(l2)}] /Order {pdf.ref(order)} >>")
+    props = pdf.add(f"<< /OCGs [{pdf.ref(l1)} {pdf.ref(l2)}] /D {pdf.ref(config)} >>")
+    pdf.oc = f"/OCProperties {pdf.ref(props)}"
+    picture = pdf.picture("HIDDENIMG", RED)
+    pdf.page(f"/Properties << /MC1 {pdf.ref(l2)} /MC2 {pdf.ref(l1)} >> /XObject << /Im1 {pdf.ref(picture)} >>",
+             title("WORDS") + marked("BT /F1 12 Tf 72 600 Td (SHOWN) Tj ET", properties="/MC2") + marked(draw("Im1")))
+    after = sanitized(pdf.open())
+    for gone in ("HIDDENIMG", "Salaries", "Finance group", "Default view", "(Public)", "(HR)"):
+        assert not holds(after, gone), gone
+    assert "SHOWN" in after[0].get_text() and "VISIBLE" in after[0].get_text()

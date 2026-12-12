@@ -176,8 +176,8 @@ def _sandboxed_reader() -> str:
     doc.new_page(width=300, height=200).insert_text((20, 50), "Read me in the sandbox", fontsize=14)
     with sandbox.start_reader() as reader:
         if not reader.locked and "seccomp" in reader.reason and _under_rosetta():
-            raise _Skipped("can't be tried under Apple's Rosetta, which has no seccomp (the PC packages are "
-                           f"built on an Apple Silicon Mac); try it on a real x86-64 computer ({reader.reason})")
+            raise _Skipped("can't be tried under Apple's Rosetta, which has no seccomp (the Linux packages for "
+                           f"Intel / AMD are built on an Apple Silicon Mac); try it on a real x86-64 computer ({reader.reason})")
         if not reader.locked:
             raise RuntimeError(f"the reader isn't locked: {reader.reason}")
         reader.open_document(doc.tobytes())

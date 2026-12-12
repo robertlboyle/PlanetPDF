@@ -270,6 +270,24 @@ def _start_unlocked(reason: str) -> Reader:
     return reader
 
 
+def _program_unreadable(program: Path) -> str:
+    """Windows, a built copy: why the AppContainer couldn't read the reader's own program ("" = it
+    can). In a folder that doesn't let app packages read (a copy unpacked in the user's own folder,
+    a version folder only administrators can open), the locked reader failed after 30 seconds and
+    PyInstaller showed an error box over PlanetPDF (review 2026-12-11, finding 2): said at once now."""
+    if not getattr(sys, "frozen", False):
+        return ""
+    from planetpdf.core import windows_acl
+
+    try:
+        if windows_acl.app_packages_can_read(windows_acl.sddl_of(program)):
+            return ""
+    except (OSError, ValueError):
+        return ""  # (unknown: try it)
+    return (f"its program ({program.parent}) is in a folder the protected reader isn't allowed to read; install "
+            "PlanetPDF with its installer")
+
+
 def start_reader(lock: bool = True) -> Reader:
     """A running reader, locked if the system allows. Raises ReaderFailed when even an unlocked
     reader doesn't start (a broken install)."""
@@ -279,6 +297,9 @@ def start_reader(lock: bool = True) -> Reader:
     if WINDOWS:
         from planetpdf.core.windows_sandbox import SandboxUnavailable, start
 
+        unreadable = _program_unreadable(Path(command[0]))
+        if unreadable:
+            return _start_unlocked(unreadable)
         try:
             started = start(command, _environment(folder), str(folder))
         except SandboxUnavailable as error:

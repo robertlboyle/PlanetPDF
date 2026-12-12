@@ -2454,9 +2454,20 @@ class PageView(QGraphicsView):
             return
         super().contextMenuEvent(event)
 
+    def _suggesting(self) -> bool:
+        """A text box on the page has focus and shows a remembered-text suggestion."""
+        focus = self.scene().focusItem() if self.scene() is not None else None
+        widget = focus.widget() if isinstance(focus, QGraphicsProxyWidget) else None
+        return bool(getattr(widget, "suggestion", ""))
+
     fieldKey = Signal(str, int)  # (focused field key, Qt key) for keys a field handles
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Escape and self._suggesting():
+            # (Esc takes away the text box's suggestion; the Add Text tool staying on took Esc first, so it
+            # did nothing there: review 2026-12-11)
+            super().keyPressEvent(event)
+            return
         if self.view_tool and event.key() == Qt.Key.Key_Escape:  # Dynamic Zoom / Loupe off
             self.set_view_tool(None)
             event.accept()

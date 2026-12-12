@@ -44,18 +44,26 @@ class TextHistory:
 
     @classmethod
     def load(cls, path: Path, keep_private: bool = False) -> TextHistory:
-        """``keep_private``: also text holding private numbers (Preferences: the user's choice)."""
+        """``keep_private``: also text holding private numbers (Preferences: the user's choice, or an
+        administrator's policy). What isn't kept is taken out of the file at once, not only out of
+        the suggestions (review 2026-12-11, finding 11: a card number stayed in the file, unused,
+        after a policy turned keeping them off)."""
         entries: list[str] = []
+        dropped = False
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             raw = data.get("entries", []) if isinstance(data, dict) else []
-            entries = [e for e in raw if isinstance(e, str) and e.strip() and (keep_private or not private(e))]
-            entries = entries[:MAX_ENTRIES]
+            kept = [e for e in raw if isinstance(e, str) and e.strip() and (keep_private or not private(e))]
+            dropped = len(kept) != len(raw) or len(kept) > MAX_ENTRIES
+            entries = kept[:MAX_ENTRIES]
         except FileNotFoundError:
             pass
         except (OSError, ValueError) as exc:
             log.warning("Couldn't read the remembered text (%s): %s", path, exc)
-        return cls(path, entries)
+        history = cls(path, entries)
+        if dropped:
+            history.save()
+        return history
 
     def remember(self, text: str, allow_private: bool = False) -> bool:
         """Put ``text`` first (moving it up if it's there already). False when it isn't kept: too

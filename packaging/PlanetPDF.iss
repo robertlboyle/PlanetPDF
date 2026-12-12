@@ -538,21 +538,55 @@ end;
 var
   SetAside: String;
 
-procedure SetAsideSettings;
+procedure SetAsideSettings(From: String);
 var
   App, Name: String;
   I: Integer;
+  Find: TFindRec;
 begin
   App := ExpandConstant('{app}');
   for I := 0 to 1 do
   begin
     if I = 0 then Name := 'policy.json' else Name := 'update.json';
-    if FileExists(App + '\' + Name) then
+    if FileExists(From + '\' + Name) then
     begin
       DeleteFile(App + '\' + Name + '.untrusted');
-      if RenameFile(App + '\' + Name, App + '\' + Name + '.untrusted') then
+      if RenameFile(From + '\' + Name, App + '\' + Name + '.untrusted') then
         SetAside := SetAside + '  ' + Name + ' is now ' + Name + '.untrusted' + #13#10;
     end;
+  end;
+  { (ones set aside by an earlier Setup stay for an administrator to look at) }
+  if FindFirst(From + '\*.untrusted', Find) then
+  try
+    repeat
+      if Find.Attributes and (FILE_ATTRIBUTE_DIRECTORY or ReparsePoint) = 0 then
+        RenameFile(From + '\' + Find.Name, App + '\' + Find.Name);
+    until not FindNext(Find);
+  finally
+    FindClose(Find);
+  end;
+end;
+
+{ All or nothing (review 2026-12-11): the whole folder is moved aside in one step, which Windows
+  refuses while anything in it is in use. So a file someone holds open stops Setup before anything is
+  removed, and the installed PlanetPDF keeps working; before, Setup removed what it could and only
+  then found the file it couldn't, leaving no PlanetPDF at all. }
+function SetFolderAside(App: String; var Aside: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to 20 do
+  begin
+    Aside := App + '.setup-' + GetDateTimeString('hhnnsszzz', #0, #0) + '-' + IntToStr(Random(1000000));
+    if DirExists(Aside) or FileExists(Aside) then
+      continue;
+    Result := RenameFile(App, Aside);
+    if Result then
+      Log('PlanetPDF''s folder was set aside to be removed: ' + Aside)
+    else
+      Log('PlanetPDF''s folder couldn''t be set aside (something in it is in use): ' + App);
+    exit;
   end;
 end;
 
@@ -608,8 +642,8 @@ end;
 
 { Finding 2 of the same review: Setup into a folder holding other software (C:\Apps) took out that
   software's programs and changed the folder's permissions. A folder that isn't empty is used only
-  when it is PlanetPDF's: the one PlanetPDF's installer registered, or one with PlanetPDF's launcher
-  and its versions. }
+  when it is PlanetPDF's: the one PlanetPDF's installer registered (only administrators write
+  there). }
 function FolderIsEmpty(Folder: String): Boolean;
 var
   Find: TFindRec;
@@ -645,8 +679,9 @@ begin
             'Inno Setup: App Path', Registered) and SamePath(Registered, Folder) then
     Result := True
   else
-    Result := FileExists(Folder + '\PlanetPDF.exe')
-      and (FileExists(Folder + '\current.txt') or DirExists(Folder + '\versions'));
+    { (never by what is in it: an empty PlanetPDF.exe and current.txt, which anyone can make, made a
+      folder of other software "PlanetPDF's", and Setup emptied it; review 2026-12-11, finding 6) }
+    Result := False;
 end;
 
 function NotPlanetPDFMessage(Folder: String): String;
@@ -681,11 +716,68 @@ begin
   Result := ExpandConstant('{tmp}\planetpdf-printer-setup.exe');
 end;
 
+{ Review 2026-12-11, finding 5: Setup closed PlanetPDF's folder, but a user who could rename a folder
+  above it (C:\Apps, made at the root of C: where users may make folders) put a folder of their own
+  in its place, and the print service ran their program as SYSTEM. A folder whose parents others can
+  rename or remove, or take it out of, is refused. Returns the message ('' = the folders above are
+  administrators' only). }
+function ParentsOpenMessage(Folder: String): String;
+var
+  Code, I: Integer;
+  Output: TExecOutput;
+  Lines: String;
+begin
+  Result := '';
+  if ExecAndCaptureOutput(OwnHelper, 'check-parents "' + RemoveBackslashUnlessRoot(Folder) + '"', '', SW_HIDE,
+                          ewWaitUntilTerminated, Code, Output) and (Code = 0) then
+    exit;
+  for I := 0 to GetArrayLength(Output.StdErr) - 1 do
+    if I < 5 then
+      Lines := Lines + '  ' + Output.StdErr[I] + #13#10;
+  Result := 'Setup won''t install PlanetPDF in ' + Folder + ': other users of this computer can move a folder '
+    + 'above it, and could then put a folder of their own in its place, whose programs other users and the '
+    + 'PlanetPDF printer''s service (with system rights) would run:' + #13#10 + Lines + #13#10
+    + 'Install PlanetPDF in Program Files, or in a folder whose parent folders only administrators can change.';
+  Log(Result);
+end;
+
+{ The PlanetPDF printer and its service removed by Setup's own helper; the helper starts the Print
+  Spooler for it if it was stopped (review 2026-12-11: with the spooler stopped, the service went
+  but the printer stayed, pointing at a pipe nothing of PlanetPDF's held). What went wrong is said
+  once the install is done (TellPrinterLeft). }
+var
+  PrinterLeft: String;
+
+procedure RemovePrinterBeforeInstall;
+var
+  Code, I: Integer;
+  Output: TExecOutput;
+begin
+  if not ExecAndCaptureOutput(OwnHelper, 'uninstall', '', SW_HIDE, ewWaitUntilTerminated, Code, Output) then
+    Code := -1;
+  Log('The PlanetPDF printer was removed before the install (exit code ' + IntToStr(Code) + ').');
+  if Code <> 0 then
+  begin
+    PrinterLeft := '';
+    for I := 0 to GetArrayLength(Output.StdErr) - 1 do
+      PrinterLeft := PrinterLeft + Output.StdErr[I] + #13#10;
+    if PrinterLeft = '' then
+      PrinterLeft := 'The PlanetPDF printer couldn''t be removed (exit code ' + IntToStr(Code) + ').';
+    Log(PrinterLeft);
+  end;
+end;
+
+procedure TellPrinterLeft;
+begin
+  if (PrinterLeft <> '') and not WizardIsComponentSelected('printer') then
+    SuppressibleMsgBox(PrinterLeft, mbError, MB_OK, IDOK);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code, I: Integer;
   Output: TExecOutput;
-  App, Left: String;
+  App, Left, Aside: String;
   Existed: Boolean;
 begin
   Result := '';
@@ -700,6 +792,9 @@ begin
     Result := NoPermissionsMessage(App);
     exit;
   end;
+  Result := ParentsOpenMessage(App);
+  if Result <> '' then
+    exit;
   Existed := DirExists(App);
   if Existed then
   begin
@@ -724,9 +819,8 @@ begin
     exit;
   end;
   Exec(OwnHelper, 'stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  if FolderWasOpen or not WizardIsComponentSelected('printer') then
-    if Exec(OwnHelper, 'uninstall', '', SW_HIDE, ewWaitUntilTerminated, Code) then
-      Log('The PlanetPDF printer''s service was removed before the install (exit code ' + IntToStr(Code) + ').');
+  if not WizardIsComponentSelected('printer') then
+    RemovePrinterBeforeInstall;
   if not Existed then
     exit;
   RemoveLinks(App);
@@ -734,16 +828,31 @@ begin
   RemoveLinks(App);  { (again: nobody else can make one now) }
   if FolderWasOpen then
   begin
-    SetAsideSettings;
-    Left := EmptyFolder(App);
-    if Left <> '' then
+    if not SetFolderAside(App, Aside) then
     begin
-      Result := 'Other users of this computer could change files in ' + App + ' before this install, and Setup '
-        + 'couldn''t remove everything that was in it, so it didn''t install PlanetPDF there:' + #13#10 + Left
-        + #13#10 + 'Close PlanetPDF for every user (or restart the computer), then run Setup again; or remove '
-        + 'that folder and install into a new one.';
+      Result := 'Other users of this computer could change files in ' + App + ' before this install, so Setup '
+        + 'has to remove everything in it first, and some of it is in use. Nothing was removed, and PlanetPDF '
+        + 'wasn''t installed. (The PlanetPDF printer is off until it is.)' + #13#10#13#10 + 'Close PlanetPDF '
+        + 'for every user, and any window that shows a PlanetPDF message, or restart the computer; then run '
+        + 'Setup again.';
       exit;
     end;
+    if WizardIsComponentSelected('printer') then
+      RemovePrinterBeforeInstall;  { (its service ran a program from the folder that was open) }
+    ForceDirectories(App);
+    ProtectFolder;
+    if not FolderProtected then
+    begin
+      Result := 'Setup couldn''t close ' + App + ' to other users of this computer, so it didn''t install '
+        + 'PlanetPDF there. Run Setup again.';
+      exit;
+    end;
+    SetAsideSettings(Aside);
+    Left := EmptyFolder(Aside);
+    if Left = '' then
+      RemoveDir(Aside)
+    else
+      Log('Left in ' + Aside + ' (only administrators can change it; remove it by hand):' + #13#10 + Left);
     { (the natural voices went with the folder: their entry in Apps goes too) }
     RegDeleteKeyIncludingSubkeys(HKEY_LOCAL_MACHINE, '{#VoicesUninstallKey}');
     Log('PlanetPDF''s folder was open to other users: everything in it was removed before the install.');
@@ -856,6 +965,11 @@ begin
     else if not DriveKeepsPermissions(WizardDirValue) then
     begin
       SuppressibleMsgBox(NoPermissionsMessage(WizardDirValue), mbError, MB_OK, IDOK);
+      Result := False;
+    end
+    else if ParentsOpenMessage(WizardDirValue) <> '' then
+    begin
+      SuppressibleMsgBox(ParentsOpenMessage(WizardDirValue), mbError, MB_OK, IDOK);
       Result := False;
     end;
     exit;
@@ -1051,6 +1165,7 @@ begin
     AddPrinter;
     RecordPrinterSetup;
     TellWhatWasOpen;
+    TellPrinterLeft;
     RemoveOldVersions;
     if VoicesDownloaded then
       InstallVoices;

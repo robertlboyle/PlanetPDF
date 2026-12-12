@@ -141,3 +141,20 @@ def test_reason_can_be_decided_for_tests(monkeypatch):
     assert managed.reason()
     monkeypatch.setenv("PLANETPDF_MANAGED", "0")
     assert managed.reason() == ""
+
+
+def test_a_users_own_variable_can_only_make_an_installed_copy_stricter(monkeypatch):
+    """Review 2026-12-11, finding 7: PLANETPDF_MANAGED=0 turned a domain-joined computer's refusal
+    into a question in the installed program."""
+    import sys
+
+    from planetpdf.core import managed
+
+    monkeypatch.setattr(managed, "_found", lambda: "it is joined to the EXAMPLE domain")
+    monkeypatch.setenv("PLANETPDF_MANAGED", "0")
+    assert managed.reason() == ""  # (from source: the tests)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert managed.reason() == "it is joined to the EXAMPLE domain"
+    monkeypatch.setenv("PLANETPDF_MANAGED", "1")
+    monkeypatch.setattr(managed, "_found", lambda: "")
+    assert managed.reason() == "it is managed by your organization"

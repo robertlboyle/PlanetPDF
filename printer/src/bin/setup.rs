@@ -24,10 +24,11 @@ fn main() {
         "stop" => windows::stop_service().map(|_| "The PlanetPDF Print Service is stopped.".to_string()),
         "status" => windows::status(),
         "check-folder" => windows::check_folder(std::env::args().nth(2).unwrap_or_default()),
+        "check-parents" => windows::check_parents(std::env::args().nth(2).unwrap_or_default()),
         // (where every DLL this program uses comes from: exit 0 when all are System32's)
         "check-libraries" => planetpdf_printer::check_libraries().map(|l| l.join("\n")).map_err(|l| l.join("\n")),
         _ => Err("Use: planetpdf-printer-setup install | uninstall | stop | status | check-folder FOLDER | \
-                  check-libraries".to_string()),
+                  check-parents FOLDER | check-libraries".to_string()),
     };
     match result {
         Ok(message) => println!("{message}"),
@@ -175,10 +176,48 @@ mod windows {
     }
 
     fn open_service(manager: &Sc, access: u32) -> Option<Sc> {
-        let name = ffi::wide(SERVICE_NAME);
+        open_named_service(manager, SERVICE_NAME, access)
+    }
+
+    fn open_named_service(manager: &Sc, name: &str, access: u32) -> Option<Sc> {
+        let name = ffi::wide(name);
         // SAFETY: a NUL-terminated service name.
         let handle = unsafe { ffi::OpenServiceW(manager.0, name.as_ptr(), access) };
         (!handle.is_null()).then_some(Sc(handle))
+    }
+
+    /// While it lives, Windows' Print Spooler runs: started if it was stopped, and stopped again
+    /// afterwards. Without it the printer and its port can't be removed, and a PlanetPDF printer
+    /// left behind would send printouts to a pipe no PlanetPDF service holds (review 2026-12-11).
+    struct SpoolerRunning(Option<Sc>);
+
+    impl SpoolerRunning {
+        fn start() -> Result<SpoolerRunning, String> {
+            let manager = manager(ffi::SC_MANAGER_ALL_ACCESS)?;
+            let Some(spooler) = open_named_service(&manager, "Spooler", ffi::SERVICE_ALL_ACCESS) else {
+                return Err("Windows' Print Spooler service isn't there".to_string());
+            };
+            if service_state(&spooler) == ffi::SERVICE_RUNNING {
+                return Ok(SpoolerRunning(None));
+            }
+            // SAFETY: starts the Print Spooler, with no arguments.
+            unsafe { ffi::StartServiceW(spooler.0, 0, std::ptr::null()) };
+            if !wait_for_state(&spooler, ffi::SERVICE_RUNNING, 30) {
+                return Err(format!("Windows' Print Spooler is stopped and didn't start ({})", describe(last_error())));
+            }
+            Ok(SpoolerRunning(Some(spooler)))
+        }
+    }
+
+    impl Drop for SpoolerRunning {
+        fn drop(&mut self) {
+            if let Some(spooler) = &self.0 {
+                let mut status = ffi::SERVICE_STATUS::default();
+                // SAFETY: stops the Print Spooler this program started.
+                unsafe { ffi::ControlService(spooler.0, ffi::SERVICE_CONTROL_STOP, &mut status) };
+                wait_for_state(spooler, ffi::SERVICE_STOPPED, 30);
+            }
+        }
     }
 
     fn service_state(service: &Sc) -> u32 {
@@ -430,6 +469,13 @@ mod windows {
 
     pub fn uninstall() -> Result<String, String> {
         let mut done: Vec<String> = Vec::new();
+        let spooler = SpoolerRunning::start();
+        if let Err(e) = &spooler {
+            // (the service still goes; the printer and port stay, said in the result: exit code 1)
+            let _ = remove_service();
+            return Err(format!("The PlanetPDF printer couldn't be removed: {e}. Run PlanetPDF's installer again \
+                                once the Print Spooler runs."));
+        }
         if let Some(handle) = open_printer(ffi::PRINTER_ALL_ACCESS) {
             // SAFETY: a handle opened with full access; its queue is emptied, then it's deleted.
             unsafe {
@@ -454,6 +500,11 @@ mod windows {
         // uninstaller, which removes that folder)
         let _ = planetpdf_printer::registry::delete(planetpdf_printer::registry::PRINTER_AWAY);
         remove_old_monitor();
+        if printer_exists() || port_listed(PIPE_NAME) {
+            return Err(format!("The PlanetPDF printer or its port couldn't be removed ({}). Run PlanetPDF's \
+                                installer again, or remove the printer in Windows' Settings.", done.join("; ")));
+        }
+        drop(spooler);
         Ok(if done.is_empty() { "The PlanetPDF printer wasn't installed.".to_string() } else { done.join("; ") + "." })
     }
 
@@ -465,9 +516,24 @@ mod windows {
         if !folder.is_dir() {
             return Ok(format!("{} isn't there yet", folder.display()));
         }
-        let found = acl::open_in_tree(&folder, 20);
+        let mut found = acl::open_above(&folder);  // (and the folders above it: review 2026-12-11, finding 5)
+        found.extend(acl::open_in_tree(&folder, 20));
         if found.is_empty() {
             Ok(format!("only administrators can change {}", folder.display()))
+        } else {
+            Err(found.join("\n"))
+        }
+    }
+
+    /// Whether anyone other than an administrator can rename or remove a folder above `folder`, or
+    /// take it out of its parent (exit 0: nobody can; 1: the lines say what). Setup refuses such a
+    /// folder: whoever can move a folder above PlanetPDF's can put one of their own in its place,
+    /// and the print service would run their program as SYSTEM (review 2026-12-11, finding 5).
+    pub fn check_parents(folder: String) -> Result<String, String> {
+        let folder = std::path::PathBuf::from(folder);
+        let found = acl::open_above(&folder);
+        if found.is_empty() {
+            Ok(format!("only administrators can move the folders above {}", folder.display()))
         } else {
             Err(found.join("\n"))
         }
@@ -490,7 +556,7 @@ mod windows {
             // (a folder only SYSTEM and Administrators can use; security review 2026-11-27)
             ("its spool folder is private", spool.is_ok()),
             // (the service runs as SYSTEM: its program must be out of other users' reach)
-            ("only administrators can change its program and PlanetPDF's folder", open.is_empty()),
+            ("only administrators can change its program and PlanetPDF's folder, or move the folders above it", open.is_empty()),
             ("Microsoft Print To PDF driver", driver_installed()),
             ("PlanetPDF port", port_listed(PIPE_NAME)),
             ("PlanetPDF printer", printer_exists()),

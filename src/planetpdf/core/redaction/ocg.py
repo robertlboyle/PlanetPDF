@@ -888,6 +888,31 @@ def _delete_annotation(page: pymupdf.Page, xref: int, kind: int) -> None:
         doc.xref_set_key(page.xref, "Annots", f"[{' '.join(kept)}]")
 
 
+def _forget_layer_definitions(doc: pymupdf.Document, catalog: int) -> None:
+    """Before ``/OCProperties`` goes: every layer object loses its name and its usage (a layer's name
+    can say what was hidden: "Salaries"), and the layer configurations, whose lists can hold group
+    labels, are emptied. Content of shown layers may still point at a layer object, so the objects
+    stay, nameless (review 2026-12-11: 13 of 18 sanitized files still held the hidden layers' names)."""
+    for number in _listed(doc, catalog, "OCProperties/OCGs"):
+        obj = _load(doc, number)
+        if isinstance(obj, dict) and obj.get("Type") == "OCG":
+            doc.update_object(number, "<</Type/OCG/Name()>>")
+    configs: list[int] = []
+    for key in ("OCProperties/D", "OCProperties/Configs"):
+        configs += _listed(doc, catalog, key)
+    for number in configs:
+        for key in ("Order", "ON", "OFF", "RBGroups", "Locked", "AS"):
+            kind, value = doc.xref_get_key(number, key)
+            if kind == "xref":
+                for inner in _refs(value):
+                    doc.update_object(inner, "[]")
+        doc.update_object(number, "<<>>")
+    kind, value = doc.xref_get_key(catalog, "OCProperties")
+    if kind == "xref":
+        for number in _refs(value):
+            doc.update_object(number, "<<>>")
+
+
 def remove_hidden_layers(doc: pymupdf.Document, disputed: str = "ask") -> int:
     """Delete hidden-layer content and the layer definitions. Returns items removed. Raises
     ``LayerError`` (with ``doc`` part done: the caller puts it back) rather than show anything
@@ -912,6 +937,7 @@ def remove_hidden_layers(doc: pymupdf.Document, disputed: str = "ask") -> int:
                 _delete_annotation(page, xref, kind)
                 removed += 1
     sweep.drop_hidden_xobjects()
+    _forget_layer_definitions(doc, catalog)
     doc.xref_set_key(catalog, "OCProperties", "null")
     # (MuPDF keeps the layers it read when the file opened: a fresh copy shows what will be seen)
     fresh = pymupdf.open("pdf", doc.tobytes(garbage=0, encryption=pymupdf.PDF_ENCRYPT_NONE))

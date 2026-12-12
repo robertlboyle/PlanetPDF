@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pymupdf
 
+from planetpdf.core import checked_open
 from planetpdf.core.document import PasswordRequired, PdfError
 from planetpdf.core.progress import Progress, report
 from planetpdf.core.storage.files import remove_quietly, replace_with_retry, temp_path_beside
@@ -29,7 +30,7 @@ def is_image(path: Path) -> bool:
 def _image_pages(path: Path, paper: str) -> pymupdf.Document:
     """An image file (multi-page TIFFs included) as PDF pages."""
     try:
-        img = pymupdf.open(path)
+        img = checked_open.open_path(path)
     except (RuntimeError, ValueError, pymupdf.FileDataError) as exc:
         raise PdfError(f"{path.name} couldn't be read as an image: {exc}") from exc
     pdf = pymupdf.open("pdf", img.convert_to_pdf())
@@ -57,7 +58,7 @@ def protected_inputs(files: Sequence[Path]) -> list[tuple[Path, int, bool]]:
         if is_image(path):
             continue
         try:
-            with pymupdf.open(path) as doc:
+            with checked_open.open_path(path) as doc:
                 if doc.needs_pass or doc.is_encrypted or (doc.metadata or {}).get("encryption"):
                     found.append((path, int(doc.permissions), bool(doc.needs_pass)))
         except Exception:  # noqa: BLE001 (not readable: combining says why)
@@ -107,7 +108,7 @@ def combine_files(
                 src = _image_pages(path, options.image_page)
             else:
                 try:
-                    src = pymupdf.open(path)
+                    src = checked_open.open_path(path)
                 except (RuntimeError, ValueError, pymupdf.FileDataError) as exc:
                     raise PdfError(f"{path.name} couldn't be opened: {exc}") from exc
                 if not src.is_pdf:

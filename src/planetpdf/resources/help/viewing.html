@@ -461,12 +461,13 @@ combined report. <b>View ▸ Show/Hide ▸ Navigation Panes ▸ Attachments</b> 
 panel, which lists them. It opens by itself when you open a file that has attachments.</p>
 <ul>
   <li><b>Save As…</b> saves a copy of the selected file to a folder you choose. PlanetPDF never
-  opens or runs an attached file itself; open the saved copy only if you trust it. If the PDF came
-  from the internet or an e-mail (Windows and macOS mark such files), the saved copy gets the same
-  mark, so the system warns you before opening it, as it would for the PDF.</li>
+  opens or runs an attached file itself; open the saved copy only if you trust it. Every saved copy
+  is marked as coming from the internet (the PDF's own mark when it has one), so the system warns you
+  before opening it, and Office opens it with its macros blocked.</li>
   <li><b>Programs and scripts are never saved.</b> PlanetPDF does not allow saving or extracting
-  executable files (.exe, .cmd, .bat, .ps1, .js, .vbs, .msi, .lnk, macro-enabled Office files, and
-  the like, or a file whose content is a program whatever its name). To get one out, you must use a
+  executable files (.exe, .cmd, .bat, .ps1, .js, .vbs, .msi, .lnk, Office files that can hold macros
+  or reach other programs, such as .docm, .xlsm, .xlsb, .doc, .xls, .ppt, .slk, and .iqy, and the like,
+  or a file whose content is a program whatever its name). To get one out, you must use a
   different PDF editor. The authors of PlanetPDF don't believe there is any legitimate use for this,
   and it is a serious security risk: a program hidden in a PDF is a common way to attack a computer.</li>
   <li><b>Add…</b> attaches files from your computer to the PDF.</li>

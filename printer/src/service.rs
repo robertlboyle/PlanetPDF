@@ -293,32 +293,33 @@ fn set_paused(printer: &Printer, paused: bool) -> Result<(), String> {
     }
 }
 
+/// Whether the printer is paused. The spooler asks for more room than a PRINTER_INFO_6 for its
+/// answer (error 122 with exactly that much: the pause was never made; review 2026-12-11), so the
+/// size is asked first, as for any level.
 fn printer_paused(printer: &Printer) -> Result<bool, String> {
-    let mut info = ffi::PRINTER_INFO_6 { dwStatus: 0 };
-    let mut needed = 0u32;
-    // SAFETY: a PRINTER_INFO_6 (one DWORD) to fill in.
-    let ok = unsafe {
-        ffi::GetPrinterW(printer.0, 6, &mut info as *mut ffi::PRINTER_INFO_6 as *mut u8,
-                         size_of::<ffi::PRINTER_INFO_6>() as u32, &mut needed)
-    } != 0;
-    if ok {
-        Ok(info.dwStatus & ffi::PRINTER_STATUS_PAUSED != 0)
-    } else {
-        Err(format!("the {PRINTER_NAME} printer's status couldn't be read: {}", last_error()))
-    }
+    let info = printer_info(printer, 6)
+        .map_err(|e| format!("the {PRINTER_NAME} printer's status couldn't be read: {e}"))?;
+    // (PRINTER_INFO_6's only member, dwStatus, starts the buffer)
+    Ok((info[0] as u32) & ffi::PRINTER_STATUS_PAUSED != 0)
 }
 
 /// The printer's PRINTER_INFO_5W, in an 8-byte aligned buffer.
 fn printer_info5(printer: &Printer) -> Result<Vec<u64>, String> {
+    printer_info(printer, 5).map_err(|e| format!("the {PRINTER_NAME} printer's port couldn't be read: {e}"))
+}
+
+/// The printer's PRINTER_INFO at `level`, in an 8-byte aligned buffer as big as the spooler asks.
+fn printer_info(printer: &Printer, level: u32) -> Result<Vec<u64>, String> {
     let mut needed = 0u32;
-    // SAFETY: first the size, then a buffer that big.
+    // SAFETY: first the size, then a buffer that big (at least one u64).
     unsafe {
-        ffi::GetPrinterW(printer.0, 5, std::ptr::null_mut(), 0, &mut needed);
+        ffi::GetPrinterW(printer.0, level, std::ptr::null_mut(), 0, &mut needed);
         let mut buffer = vec![0u64; (needed as usize).div_ceil(8).max(1)];
-        if needed != 0 && ffi::GetPrinterW(printer.0, 5, buffer.as_mut_ptr() as *mut u8, needed, &mut needed) != 0 {
+        let size = (buffer.len() * 8) as u32;
+        if needed != 0 && ffi::GetPrinterW(printer.0, level, buffer.as_mut_ptr() as *mut u8, size, &mut needed) != 0 {
             Ok(buffer)
         } else {
-            Err(format!("the {PRINTER_NAME} printer's port couldn't be read: {}", last_error()))
+            Err(last_error().to_string())
         }
     }
 }

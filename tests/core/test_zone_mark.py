@@ -32,3 +32,21 @@ def test_a_pdf_of_ones_own_gives_no_mark(tmp_path):
     saved.write_bytes(b"x")
     assert not carry_mark(pdf, saved) and mark_of(saved) is None
     assert not carry_mark(None, saved)
+
+
+@pytest.mark.skipif(sys.platform not in ("win32", "darwin"), reason="the system's own mark")
+def test_every_saved_attachment_is_marked(tmp_path):
+    """Review 2026-12-11, finding 12: from a PDF without a mark, attachments were saved unmarked, so
+    Office didn't block their macros."""
+    pdf, saved = tmp_path / "own.pdf", tmp_path / "book.xlsx"
+    pdf.write_bytes(b"%PDF-1.7")
+    saved.write_bytes(b"x")
+    assert carry_mark(pdf, saved, always=True) and "ZoneId=3" in mark_of(saved)
+
+
+def test_macro_carrying_office_files_are_never_saved_out():
+    from planetpdf.ui.save_path import RUNNABLE_SUFFIXES
+
+    for suffix in (".xlsb", ".xls", ".doc", ".ppt", ".slk", ".iqy", ".xlsm"):
+        assert suffix in RUNNABLE_SUFFIXES
+    assert ".xlsx" not in RUNNABLE_SUFFIXES and ".docx" not in RUNNABLE_SUFFIXES

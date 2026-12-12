@@ -51,7 +51,7 @@
 <p>A file protected with certificates opens only with the Digital ID it was encrypted for. PlanetPDF first tries the Digital IDs in your Windows certificate store (on a Mac, your Keychain); if none fits, it asks for a Digital ID file (.pfx or .p12) and its password. If none of yours fits, ask the sender to encrypt it for you.</p>
 <h3 id="suspicious-file">"This file is suspicious"</h3>
 <!-- index: suspicious file; protected reader failed; Open Anyway (Not Protected); won't open such files -->
-<p>The file made PlanetPDF's protected reader stop or stall (see <a
+<p>The file made PlanetPDF's protected reader stop or stall, or the reader couldn't read the whole document (see <a
 href="getting-started.html#protected-reading">Files are checked safely first</a>). Ask whoever sent
 it whether it's genuine, or get it again. If you trust where it came from, <b>Open Anyway (Not
 Protected)</b> reads it without the protection. If PlanetPDF says it won't open such files, that
@@ -59,6 +59,11 @@ offer was turned off in Preferences, or by your administrator.</p>
 <p><b>"PlanetPDF's protected reader didn't start"</b> means the problem is this installation, not the
 file: run the self-test (see <a href="#self-test">The self-test</a>) and reinstall PlanetPDF if its
 "Sandboxed reader" line fails.</p>
+<p><b>"PlanetPDF's protected reader couldn't be locked on this computer"</b> gives the reason. Common ones:
+PlanetPDF was unpacked into your own folder instead of installed (install it with its installer), or it
+runs where Windows gives it no desktop, such as a remote PowerShell session. Until that's fixed, the
+window asks before reading files without the protection, and the command line needs
+<code>--unprotected</code>.</p>
 
 <h3 id="damaged-file">The file is damaged or isn't a PDF</h3>
 <!-- index: Can't Open File; damaged; corrupt; incomplete download; not a PDF -->
@@ -171,6 +176,11 @@ with an older version:</p>
   <li>If PlanetPDF's folder can be changed by other users of the computer, there is no <b>Update Now</b>: PlanetPDF won't run a program from such a folder as administrator, since someone could have replaced it. The message names what others can change; run PlanetPDF's installer instead (see <a href="administrators.html#it-folder">The install folder is protected</a>).</li>
 </ul>
 <p>PlanetPDF itself works as usual meanwhile; what's missing are the newer print service's and launcher's own fixes.</p>
+<p>The same message says when the PlanetPDF printer's service isn't running (for example after an update that was cut off part way): printing to the PlanetPDF printer doesn't work until it runs again. An administrator clicks <b>Start Now</b>; anyone else is told to ask whoever looks after the computer.</p>
+
+<h3 id="update-admins-only">"PlanetPDF isn't installed properly" after an update</h3>
+<!-- index: isn't installed properly; no version was found; standard user can't start PlanetPDF; Could not load PyInstaller's embedded PKG archive; administrators only -->
+<p>Updates installed by PlanetPDF 1.0.12 to 1.0.16 left the new version's folder readable by administrators only. Everyone else then got "PlanetPDF isn't installed properly", and an administrator could see "Could not load PyInstaller's embedded PKG archive". Run PlanetPDF's installer for the current version as administrator to repair it. An update from such a version to 1.0.17 or later repairs it by itself.</p>
 
 <h3 id="update-not-installed">The update wasn't installed</h3>
 <!-- index: update failed; File system error; -1073740791; administrator prompt failed; update.log; install manually -->

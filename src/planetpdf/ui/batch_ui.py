@@ -167,13 +167,19 @@ class BatchUi:
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return []
             files, folder = dialog.files(), Path(dialog.folder.text())
-        try:
-            results = run_in_background(w, "Create Multiple PDF Files", "Creating PDFs",
-                                        lambda progress: B.create_multiple(files, folder, progress))
-        except (TaskCanceled, B.BatchCanceled):
-            w.statusBar().showMessage("Canceled.", 4000)
-            return []
-        results = self._online_too(results, folder)
+        from planetpdf.core import checked_open as CO
+
+        with CO.scope():  # (each file as the sandboxed reader checked it: review 2026-12-11, finding 4)
+            files = w.check_files(files, "Create Multiple PDF Files")
+            if not files:
+                return []
+            try:
+                results = run_in_background(w, "Create Multiple PDF Files", "Creating PDFs",
+                                            lambda progress: B.create_multiple(files, folder, progress))
+            except (TaskCanceled, B.BatchCanceled):
+                w.statusBar().showMessage("Canceled.", 4000)
+                return []
+            results = self._online_too(results, folder)
         self._summary("Create Multiple PDF Files", results, folder)
         return results
 
@@ -264,11 +270,17 @@ class BatchUi:
                 return []
             files, language = dialog.files(), language_box.currentText()
             folder = None if in_place.isChecked() else Path(dialog.folder.text())
+        from planetpdf.core import checked_open as CO
+
         try:
-            results = run_in_background(
-                w, "Recognize Text", "Recognizing text in multiple files",
-                lambda progress: B.ocr_files(files, folder, language=language or "eng", dpi=w.settings.ocr_dpi,
-                                             progress=progress))
+            with CO.scope():  # (each file as the sandboxed reader checked it: review 2026-12-11, finding 4)
+                files = w.check_files(files, "Recognize Text")
+                if not files:
+                    return []
+                results = run_in_background(
+                    w, "Recognize Text", "Recognizing text in multiple files",
+                    lambda progress: B.ocr_files(files, folder, language=language or "eng", dpi=w.settings.ocr_dpi,
+                                                 progress=progress))
         except (TaskCanceled, B.BatchCanceled):
             w.statusBar().showMessage("Canceled. Files finished before that are done.", 6000)
             return []

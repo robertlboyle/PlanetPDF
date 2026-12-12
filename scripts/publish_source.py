@@ -52,6 +52,7 @@ EXCLUDED = (
     "docs/SECURITY-FINDINGS-2026-11-26.md",  # (our own list, with open items)
     "docs/SECURITY-PLAN-2026-11-27.md",  # (the 1.0.9 review)
     "docs/SECURITY-PLAN-2026-12-07.md",  # (the 1.0.11 review)
+    "docs/SECURITY-PLAN-2026-12-11.md",  # (the 1.0.16 review)
     "docs/SANDBOX-NOTES.md",  # (what is still to try: public documents never say what is untested)
     "docs/icons-pro-vs-free.pdf",
     "docs/icons-pro-vs-free.png",

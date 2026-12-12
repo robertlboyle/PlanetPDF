@@ -173,3 +173,17 @@ def test_a_click_on_an_item_the_arrow_cant_select_doesnt_add_text(win, qapp):
     assert win.view.editor is None and _texts(win) == []
     _click(win, 200, 500)  # (empty paper: as before)
     assert win.view.editor is not None
+
+
+def test_esc_through_the_page_takes_the_suggestion_away(win, qapp):
+    """Review 2026-12-11: with Add Text on, Esc reached the tool, not the text box, and the suggestion
+    stayed."""
+    win.text_history.remember("Planet PDF")
+    win.markup.set_tool(Kind.TEXT)  # (the Add Text tool, which stays on)
+    _click(win, 150, 200)
+    editor = win.markup.editor
+    QTest.keyClicks(editor, "Pl")
+    assert editor.toPlainText() == "Planet PDF"
+    QTest.keyClick(win.view, Qt.Key.Key_Escape)  # (as a real key press arrives: through the view)
+    assert editor.toPlainText() == "Pl" and editor.suggestion == ""
+    assert win.markup.editor is editor  # (still typing)

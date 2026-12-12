@@ -50,7 +50,14 @@ class SignaturesWouldBreak(PdfError):
     """Raised when a save would invalidate existing digital signatures."""
 
 
-def _open_document(path: Path, password: str | None) -> pymupdf.Document:
+def _open_document(path: Path, password: str | None, *, checked: bool = True) -> pymupdf.Document:
+    """``checked``: the bytes the sandboxed reader checked, when there are some (``checked_open``:
+    never the file read again after the check; review 2026-12-11, finding 3)."""
+    from planetpdf.core import checked_open
+
+    data = checked_open.checked_bytes(path) if checked else None
+    if data is not None:
+        return open_pdf_bytes(data, Path(path).name, password)
     try:
         doc = pymupdf.open(path)
     except FileNotFoundError as exc:
@@ -273,7 +280,9 @@ class PdfSession:
     def __init__(self, path: Path, doc: pymupdf.Document, password: str | None) -> None:
         self._path = path
         self._doc = doc
-        self._password = password
+        # (a password given for a file that has none isn't its password: it said "protected"; review
+        # 2026-12-11)
+        self._password = password if (doc.metadata or {}).get("encryption") else None
         self._modified = False
         self._has_signatures = _has_digital_signatures(doc)
         # None = keep the file's current protection; Protection / CertificateProtection =
@@ -292,22 +301,26 @@ class PdfSession:
         self._layers_put_on = None
 
     @classmethod
-    def open(cls, path: Path, password: str | None = None) -> PdfSession:
+    def open(cls, path: Path, password: str | None = None, *, data: bytes | None = None) -> PdfSession:
+        """``data``: the file's bytes as already read (and checked): the file isn't read again."""
         path = Path(path).resolve()
+        if data is not None:
+            return cls(path, open_pdf_bytes(data, path.name, password), password)
         return cls(path, _open_document(path, password), password)
 
     @classmethod
     def open_certificate_encrypted(cls, path: Path, pfx: Path | None = None, pfx_password: str = "", *,
-                                   windows_providers=None, before_open=None) -> PdfSession:
+                                   windows_providers=None, before_open=None, data: bytes | None = None) -> PdfSession:
         """A file from Encrypt with Certificate, opened with your Digital ID file (``pfx``),
         or with a certificate in this computer's store, Windows' or the Mac Keychain (no ``pfx``)."""
         from planetpdf.core.cert_encryption import decrypt_with_pfx, decrypt_with_windows
 
         path = Path(path).resolve()
+        data = path.read_bytes() if data is None else data
         if pfx is None:
-            plain, protection = decrypt_with_windows(path.read_bytes(), windows_providers)
+            plain, protection = decrypt_with_windows(data, windows_providers)
         else:
-            plain, protection = decrypt_with_pfx(path.read_bytes(), pfx, pfx_password)
+            plain, protection = decrypt_with_pfx(data, pfx, pfx_password)
         if before_open is not None:  # (the sandboxed reader's check of the decrypted file: checked_open)
             before_open(plain)
         session = cls(path, open_pdf_bytes(plain, path.name, None), None)
@@ -643,7 +656,7 @@ class PdfSession:
         if self._cert_protection is not None and self._plain is not None:
             self._doc = open_pdf_bytes(self._plain, Path(path).name, None)  # (the decrypted copy)
         else:
-            self._doc = _open_document(path, self._password)
+            self._doc = _open_document(path, self._password, checked=False)  # (the file as just written)
         self._path = path
         self._modified = False
         self._has_signatures = _has_digital_signatures(self._doc)

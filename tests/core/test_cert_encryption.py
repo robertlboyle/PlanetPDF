@@ -103,3 +103,32 @@ def test_new_files_from_it_get_the_same_certificates(certs, tmp_path):
         assert CE.is_certificate_encrypted(out)
     finally:
         session.close()
+
+
+def test_the_protected_reader_tells_a_certificate_encrypted_file(certs, tmp_path, checked_open_on):
+    """Review 2026-12-11, finding 4: the window decided by the name "/Adobe.PubSec" anywhere in the
+    file; it now goes by the reader, which parses it and can't open it for its encryption."""
+    protection = CE.CertificateProtection((_mine(certs),))
+    data = CE.encrypt_bytes(_plain(tmp_path / "doc.pdf").read_bytes(), protection)
+    checked = checked_open_on.check(data, "enc.pdf")
+    assert "encryption handler" in checked.unreadable, checked.unreadable
+
+
+def test_the_command_line_reads_a_certificate_encrypted_file(certs, tmp_path, capsys, monkeypatch):
+    """Review 2026-12-11: info, text, and signatures couldn't read such a file at all."""
+    import json
+
+    from planetpdf import cli
+    from planetpdf.core import cert_encryption
+
+    data = CE.encrypt_bytes(_plain(tmp_path / "doc.pdf").read_bytes(), CE.CertificateProtection((_mine(certs),)))
+    enc = tmp_path / "enc.pdf"
+    enc.write_bytes(data)
+    monkeypatch.setattr(cert_encryption, "decrypt_with_windows",
+                        lambda data, providers=None: (_ for _ in ()).throw(CE.NoWindowsCertificate("none fits")))
+    assert cli.main(["planetpdf", "info", str(enc), "--json", "--quiet"]) != 0
+    assert "--decrypt-with" in capsys.readouterr().err
+    monkeypatch.setenv("PPDF_ID_PW", PFX_PASSWORD)
+    assert cli.main(["planetpdf", "text", str(enc), "--json", "--quiet", "--decrypt-with", str(certs.pfx),
+                     "--decrypt-password", "env:PPDF_ID_PW"]) == 0
+    assert "Quarterly secret" in json.dumps(json.loads(capsys.readouterr().out))

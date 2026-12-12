@@ -385,6 +385,11 @@ def elevation_refusal(root: Path | None) -> str:
         return ""
     from planetpdf.core import windows_acl
 
+    above = windows_acl.open_above(root)  # (review 2026-12-11, finding 5)
+    if above:
+        return (f"Other users of this computer can move a folder above PlanetPDF's ({above[0]}), so PlanetPDF's "
+                "folder could have been replaced with one of theirs, and PlanetPDF won't run a program from it as "
+                "administrator. Ask whoever looks after this computer to install PlanetPDF in Program Files.")
     found = windows_acl.open_in_tree(root)
     if not found:
         return ""
@@ -579,8 +584,6 @@ def _apply_checked(root: Path, zip_path: Path, release: Release, progress=None) 
         return _apply_appimage(root, zip_path, release, progress)
     if linux_package(root):
         return _apply_package(linux_package(root), zip_path, release, progress)
-    import tempfile
-
     versions = root / VERSIONS
     versions.mkdir(parents=True, exist_ok=True)
     target = versions / release.version
@@ -592,7 +595,10 @@ def _apply_checked(root: Path, zip_path: Path, release: Release, progress=None) 
     keep = _named_current(root) == release.version and (target / EXE_NAME).is_file() and not _is_link(target)
     if not keep:
         remove_completely(target)
-        staging = Path(tempfile.mkdtemp(prefix=f"{release.version}.partial-", dir=versions))
+        # A plain new folder, not tempfile.mkdtemp: since Python 3.13 that gives a folder on Windows
+        # permissions for administrators only, which the rename keeps, so users couldn't start the new
+        # version and the protected reader couldn't read its own program (review 2026-12-11, finding 1).
+        staging = _new_folder(versions, f"{release.version}.partial-")
         try:
             with zipfile.ZipFile(zip_path) as archive:
                 members = archive.infolist()
@@ -608,12 +614,50 @@ def _apply_checked(root: Path, zip_path: Path, release: Release, progress=None) 
             _move_into_place(staging, target)
         finally:
             shutil.rmtree(staging, ignore_errors=True)  # (gone already when it was moved into place)
+    said = share_version_folder(target)
+    if said:
+        _log_quietly(root, said)
     tmp = root / (CURRENT_FILE + ".new")
     tmp.write_text(release.version + "\n", encoding="utf-8")
     os.replace(tmp, root / CURRENT_FILE)
     update_root_files(root, target / ROOT_FILES)
     remove_old_versions(root, keep={release.version})
     return release.version
+
+
+def _new_folder(parent: Path, prefix: str) -> Path:
+    """A folder made now under ``parent`` with a new random name (never one that was there before),
+    taking ``parent``'s permissions."""
+    import secrets
+
+    while True:
+        folder = parent / f"{prefix}{secrets.token_hex(6)}"
+        try:
+            folder.mkdir()
+            return folder
+        except FileExistsError:
+            continue
+
+
+def share_version_folder(folder: Path) -> str:
+    """Windows, as administrator: a version folder that only administrators can open (unpacked by
+    PlanetPDF 1.0.12 to 1.0.16, which used ``tempfile.mkdtemp``) takes the install folder's
+    permissions again, so every user can start PlanetPDF and its protected reader can read its own
+    program. Returns what it did, for the log ("" = nothing to do). Never stops the update."""
+    if sys.platform != "win32" or not folder.is_dir():
+        return ""
+    from planetpdf.core import windows_acl
+
+    try:
+        opened = windows_acl.open_to_users(folder)
+    except Exception as exc:  # noqa: BLE001
+        return f"WARNING: whether users can open {folder} couldn't be checked: {exc}"
+    if opened is None:
+        return ""
+    if opened:
+        return f"{folder} could be opened by administrators only; it now has the install folder's permissions"
+    return (f"WARNING: {folder} can be opened by administrators only and its permissions couldn't be reset. "
+            "Run PlanetPDF's installer to repair it.")
 
 
 MOVE_TRIES = 20  # (half a second apart: about 10 seconds)
@@ -757,8 +801,11 @@ SERVICE_RECOVERY = ("reset=", "86400", "actions=", "restart/1000/restart/30000//
 
 def update_root_files(root: Path, source: Path) -> list[str]:
     """Windows: the install folder's launchers and print service from ``source`` (the new
-    version's ``install-root``), where they differ. The print service is stopped while its files
-    are replaced and started again if it was running. Returns what changed (for the log)."""
+    version's ``install-root``), where they differ. The print service's files are replaced while it
+    runs (a running program can be renamed aside), and only then is it restarted, so it is stopped
+    for a moment, not for the whole copy: an update cut off part way leaves it running (review
+    2026-12-11: one cut off while the files were copied left printing off until an administrator
+    started PlanetPDF). Returns what changed (for the log)."""
     if sys.platform != "win32" or not source.is_dir():
         return []
     changed = []
@@ -769,14 +816,13 @@ def update_root_files(root: Path, source: Path) -> list[str]:
             pass
     parts, launchers = _stale_parts(root, source)
     if parts:
-        was_running = _stop_print_service()
         for part in parts:
             _replace_file(part, root / "printer" / part.name)
             changed.append(f"printer\\{part.name}")
         _sc("failure", PRINT_SERVICE, *SERVICE_RECOVERY)  # (Windows restarts it if it ever ends by itself)
         if any(part.name == PRINTER_SETUP for part in parts):
             record_printer_setup(root / "printer" / PRINTER_SETUP)
-        if was_running:
+        if _stop_print_service():  # (running the old program, set aside: now the new one)
             _sc("start", PRINT_SERVICE)
     for name in launchers:
         _replace_file(source / name, root / name)
@@ -806,6 +852,17 @@ def record_printer_setup(program: Path) -> bool:
         windows_elevate.set_machine_string(REGISTRY_KEY, PRINTER_SETUP_HASH, digest)
         return True
     except OSError:
+        return False
+
+
+def print_service_stopped() -> bool:
+    """Windows: the PlanetPDF printer is installed but its service isn't running (an update cut off
+    part way, or stopped by hand). Anyone may ask."""
+    if sys.platform != "win32":
+        return False
+    try:
+        return _service_state() not in ("", "RUNNING", "START_PENDING")
+    except Exception:  # noqa: BLE001 (sc.exe missing or slow: say nothing)
         return False
 
 

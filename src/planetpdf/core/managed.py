@@ -7,8 +7,10 @@ otherwise (``core/policy.py``); a personal computer is asked instead.
 - Mac: bound to an Active Directory domain (``dsconfigad -show`` names it).
 - Linux: none of PlanetPDF's choices depend on it yet (Office doesn't run there); never managed.
 
-Asked once per run (it doesn't change while PlanetPDF runs). ``PLANETPDF_MANAGED`` = 1 / 0 decides
-it for tests. Pure Python, no Qt.
+Asked once per run (it doesn't change while PlanetPDF runs). ``PLANETPDF_MANAGED`` = 1 makes any
+copy count as managed; = 0 makes it count as personal only when PlanetPDF runs from its source (the
+tests): in an installed copy a user's own variable could otherwise loosen what the computer's
+setting decides (review 2026-12-11, finding 7). Pure Python, no Qt.
 """
 
 from __future__ import annotations
@@ -23,8 +25,10 @@ def reason() -> str:
     """Why this computer counts as shared or run by an organization, as the end of a sentence
     ("it is a terminal server"); "" when it doesn't."""
     forced = os.environ.get("PLANETPDF_MANAGED", "").strip()
-    if forced in ("0", "1"):
-        return "it is managed by your organization" if forced == "1" else ""
+    if forced == "1":
+        return "it is managed by your organization"
+    if forced == "0" and not getattr(sys, "frozen", False):
+        return ""
     return _found()
 
 

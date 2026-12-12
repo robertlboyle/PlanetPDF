@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pymupdf
 
+from planetpdf.core import checked_open
 from planetpdf.core import office
 from planetpdf.core.combine import _image_pages, is_image
 from planetpdf.core.document import PdfError
@@ -73,13 +74,13 @@ def convert_to_pdf(source: Path, target: Path, *, image_page: str = "image", all
     tmp = temp_path_beside(target, suffix=".pdf")
     try:
         if suffix == ".pdf":
-            shutil.copyfile(source, tmp)
+            tmp.write_bytes(checked_open.read_path(source))  # (the bytes checked, never the file again)
         elif is_image(source):
             doc = _image_pages(source, image_page)
             doc.save(str(tmp), garbage=3, deflate=True)
             doc.close()
         elif suffix in MUPDF_SUFFIXES:
-            with pymupdf.open(source) as doc:
+            with checked_open.open_path(source) as doc:
                 pdf = pymupdf.open("pdf", doc.convert_to_pdf())
             pdf.save(str(tmp), garbage=3, deflate=True)
             pdf.close()
@@ -144,7 +145,7 @@ def ocr_files(files: Sequence[Path], folder: Path | None, *, language: str = "en
         if not report(progress, 0, 0, f"File {n + 1} of {len(files)} ({source.name}): opening…"):
             raise BatchCanceled("Canceled.")
         try:
-            doc = pymupdf.open(source)
+            doc = checked_open.open_path(source)
             if doc.needs_pass:
                 doc.close()
                 raise PdfError(f"{source.name} is password protected.")

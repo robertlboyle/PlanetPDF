@@ -44,18 +44,26 @@ class SanitizeDialog(QDialog):
             layout.addWidget(warn)
 
         layout.addWidget(QLabel("<br>Remove:" if sanitize_only else "<br>Also remove hidden information:", self))
+        from planetpdf.ui import fit_screen
+
+        # (the choices scroll on a small screen; the buttons below them stay in view)
+        choices = QWidget(self)
+        column = QVBoxLayout(choices)
+        column.setContentsMargins(0, 0, 0, 0)
         self.checks: dict[str, QCheckBox] = {}
         for name in LABELS:
             title, description = LABELS[name]
-            box = QCheckBox(title, self)
+            box = QCheckBox(title, choices)
             box.setChecked(True)
             box.setToolTip(description)
             self.checks[name] = box
-            layout.addWidget(box)
-            hint = QLabel(description, self)
+            column.addWidget(box)
+            hint = QLabel(description, choices)
             hint.setWordWrap(True)
             hint.setStyleSheet("color: gray; margin-left: 22px;")
-            layout.addWidget(hint)
+            column.addWidget(hint)
+        column.addStretch(1)
+        layout.addWidget(fit_screen.scrolling(choices, self), 1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, self)
         # "copy": a sanitized copy (signed documents: the default, the signed file stays as it is);
@@ -73,6 +81,8 @@ class SanitizeDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        fit_screen.cap_height(self)
+        self.resize(self.sizeHint().width(), min(choices.sizeHint().height() + 260, self.maximumHeight()))
 
     def options(self) -> SanitizeOptions:
         return SanitizeOptions(**{name: box.isChecked() for name, box in self.checks.items()})

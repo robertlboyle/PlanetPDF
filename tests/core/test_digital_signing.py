@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 
 
 # --- revocation and timestamps (security review 2026-11-21) -------------------------------------------
@@ -87,16 +89,80 @@ def test_strict_revocation_no_answer_is_unknown_not_valid():
     assert altered.verdict is Verdict.INVALID  # (worse verdicts stay what they are)
 
 
-def test_an_answer_counts_only_for_the_signers_certificate():
-    from types import SimpleNamespace
+def _pki():
+    """A CA, a signer it issued, and an impostor CA with the same name and another key."""
+    import datetime
 
+    from asn1crypto import x509 as ax509
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Issuing CA")])
+
+    def cert(subject, issuer, key, signer_key, serial):
+        return (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer).public_key(key.public_key())
+                .serial_number(serial).not_valid_before(now).not_valid_after(now + datetime.timedelta(days=30))
+                .sign(signer_key, hashes.SHA256()))
+
+    ca_key, fake_key, signer_key = (ec.generate_private_key(ec.SECP256R1()) for _ in range(3))
+    ca = cert(name, name, ca_key, ca_key, 1)
+    fake = cert(name, name, fake_key, fake_key, 2)
+    signer = cert(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Signer")]), name, signer_key, ca_key, 7)
+
+    def load(c):
+        return ax509.Certificate.load(c.public_bytes(serialization.Encoding.DER))
+
+    return SimpleNamespace(ca=ca, fake=fake, signer=signer, ca_key=ca_key, fake_key=fake_key, now=now,
+                           a_ca=load(ca), a_fake=load(fake), a_signer=load(signer))
+
+
+def _crl(pki, key):
+    import datetime
+
+    from asn1crypto import crl as acrl
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+
+    built = (x509.CertificateRevocationListBuilder().issuer_name(pki.ca.subject).last_update(pki.now)
+             .next_update(pki.now + datetime.timedelta(days=1)).sign(key, hashes.SHA256()))
+    return acrl.CertificateList.load(built.public_bytes(serialization.Encoding.DER))
+
+
+def _ocsp(pki, issuer, key):
+    import datetime
+
+    from asn1crypto import ocsp as aocsp
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.x509 import ocsp
+
+    built = (ocsp.OCSPResponseBuilder()
+             .add_response(cert=pki.signer, issuer=issuer, algorithm=hashes.SHA1(), cert_status=ocsp.OCSPCertStatus.GOOD,
+                           this_update=pki.now, next_update=pki.now + datetime.timedelta(days=1), revocation_time=None,
+                           revocation_reason=None)
+             .responder_id(ocsp.OCSPResponderEncoding.HASH, issuer).sign(key, hashes.SHA256()))
+    return aocsp.OCSPResponse.load(built.public_bytes(serialization.Encoding.DER))
+
+
+def _context(pki, ocsps=(), crls=(), known=True):
+    registry = SimpleNamespace(retrieve_by_name=lambda name: [pki.a_ca] if known and name == pki.a_ca.subject else [])
+    return SimpleNamespace(ocsps=list(ocsps), crls=list(crls), certificate_registry=registry)
+
+
+def test_an_answer_counts_only_from_the_signers_own_issuer():
+    """Security review 2026-12-07, finding 6, and review 2026-12-11, finding 13: an answer counted by
+    the serial number alone, and a revocation list by its issuer's name alone."""
     from planetpdf.core.signing.digital import _revocation_answered
 
-    cert = SimpleNamespace(serial_number=7, issuer="Issuing CA")
-    other_list = {"tbs_cert_list": {"issuer": "Root CA"}}  # (a list for an intermediate)
-    assert not _revocation_answered(SimpleNamespace(ocsps=[], crls=[other_list]), cert)
-    assert _revocation_answered(SimpleNamespace(ocsps=[], crls=[{"tbs_cert_list": {"issuer": "Issuing CA"}}]), cert)
-    assert not _revocation_answered(SimpleNamespace(ocsps=[], crls=[]), cert)
+    pki = _pki()
+    assert _revocation_answered(_context(pki, crls=[_crl(pki, pki.ca_key)]), pki.a_signer)
+    assert not _revocation_answered(_context(pki, crls=[_crl(pki, pki.fake_key)]), pki.a_signer)  # (same name)
+    assert _revocation_answered(_context(pki, ocsps=[_ocsp(pki, pki.ca, pki.ca_key)]), pki.a_signer)
+    assert not _revocation_answered(_context(pki, ocsps=[_ocsp(pki, pki.fake, pki.fake_key)]), pki.a_signer)
+    assert not _revocation_answered(_context(pki, crls=[_crl(pki, pki.ca_key)], known=False), pki.a_signer)
+    assert not _revocation_answered(_context(pki), pki.a_signer)
 
 
 def test_the_command_line_fails_the_check_for_a_signature_that_isnt_valid(pdf_copy, test_certs, tmp_path, capsys):

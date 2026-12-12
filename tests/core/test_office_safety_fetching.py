@@ -227,3 +227,38 @@ def test_a_csv_becomes_a_workbook_of_values_exactly_as_written(tmp_path):
     assert values["zeros"] == "00123" and values["twenty"] == "12345678901234567890" and values["n"] == 42
     assert values["formula"] == "=1+1" and values["lines"] == "first line\r\nsecond line"
     assert sheet.column_dimensions["B"].width >= len("12345678901234567890")
+
+
+WORKSHEET = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
+
+
+def _renamed_sheet(path, cells, content_types):
+    """A workbook whose sheet is stored as ``xl/worksheets/sheet1.dat``, which Excel loads as a sheet when
+    the content types say it is one."""
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", XML + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/'
+                   f'content-types"><Default Extension="xml" ContentType="application/xml"/>{content_types}</Types>')
+        z.writestr("xl/workbook.xml", XML + f'<workbook xmlns="{MAIN}"><sheets><sheet name="Sheet1" sheetId="1"/>'
+                   '</sheets></workbook>')
+        z.writestr("xl/worksheets/sheet1.dat", XML + f'<worksheet xmlns="{MAIN}"><sheetData><row r="1">{cells}'
+                   '</row></sheetData></worksheet>')
+    return path
+
+
+@pytest.mark.parametrize("content_types", [
+    f'<Override PartName="/xl/worksheets/sheet1.dat" ContentType="{WORKSHEET}"/>',
+    f'<Default Extension="dat" ContentType="{WORKSHEET}"/>',
+])
+def test_a_sheet_not_named_xml_is_checked_all_the_same(tmp_path, content_types):
+    """Review 2026-12-11, finding 8: a worksheet stored as sheet1.dat went to Excel unchecked, and Excel
+    fetched its WEBSERVICE address."""
+    source = _renamed_sheet(tmp_path / "book.xlsx", '<c r="A1"><f>RTD("prog.id",,"topic")</f></c>', content_types)
+    with pytest.raises(S.OfficeRefused, match="RTD"):
+        _copy(tmp_path, source)
+
+
+def test_a_sheet_part_that_isnt_xml_is_refused(tmp_path):
+    source = _renamed_sheet(tmp_path / "book.xlsx", "", '<Override PartName="/xl/worksheets/sheet1.dat" '
+                            'ContentType="application/vnd.ms-excel.worksheet"/>')
+    with pytest.raises(S.OfficeRefused, match="can't check"):
+        _copy(tmp_path, source)

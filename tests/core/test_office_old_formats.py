@@ -140,3 +140,26 @@ def test_a_real_workbook_naming_a_share_is_refused(tmp_path, folder):
     source.write_bytes(NAMES_A_SHARE.read_bytes())
     with pytest.raises(S.OfficeRefused, match="prn-corp1"):
         S.safe_copy(source, folder)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Office's converter is used only on Windows")
+def test_a_file_named_converted_doc_converts_like_any_other(tmp_path, folder, monkeypatch):
+    """Review 2026-12-11, finding 14: "converted.doc" failed ("Truncated file header"): its clean copy
+    was written over the converter's output while that was being read."""
+    from planetpdf.core import windows_office
+
+    def convert(source, target):
+        with zipfile.ZipFile(target, "w") as z:
+            z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/'
+                       'package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>')
+            z.writestr("word/document.xml", '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats'
+                       '.org/wordprocessingml/2006/main"><w:body/></w:document>')
+
+    monkeypatch.setattr(windows_office, "convert_old", convert)
+    source = tmp_path / "converted.doc"
+    source.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 128)
+    copy = S.safe_copy(source, folder)
+    assert copy == folder / "converted.docx"
+    with zipfile.ZipFile(copy) as z:
+        assert "word/document.xml" in z.namelist()
+    assert [p.name for p in folder.iterdir()] == ["converted.docx"]  # (no leftover)

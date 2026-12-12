@@ -14,6 +14,15 @@
 /// folder's children, delete, change permissions, take ownership, and the generic write and all.
 pub const CHANGE: u32 = 0x2 | 0x4 | 0x40 | 0x0001_0000 | 0x0004_0000 | 0x0008_0000 | 0x4000_0000 | 0x1000_0000;
 
+/// What lets its holder rename or remove a folder above PlanetPDF's (or put another in its place):
+/// delete it, change its permissions, take ownership, and generic all. Adding files or folders to it
+/// doesn't (every user may make folders at the root of C:).
+pub const MOVE: u32 = 0x0001_0000 | 0x0004_0000 | 0x0008_0000 | 0x1000_0000;
+
+/// What lets its holder take what is in a folder out of it, whatever that holds: delete its children,
+/// change its permissions, take ownership, generic all.
+pub const MOVE_CHILDREN: u32 = 0x40 | 0x0004_0000 | 0x0008_0000 | 0x1000_0000;
+
 const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 
 /// SYSTEM, Administrators, TrustedInstaller, the built-in Administrator account, and the domain's
@@ -71,6 +80,11 @@ fn rights_mask(text: &str) -> Option<u32> {
 /// their SIDs (or SDDL's two-letter names: "BU" users, "AU" signed-in users, "WD" everyone), with
 /// "owner " in front of an owner. Empty: nobody else. `Err`: it can't be read (count that as open).
 pub fn others_who_can_change(sddl: &str) -> Result<Vec<String>, String> {
+    others_with(sddl, CHANGE)
+}
+
+/// Who, besides administrators and the system, has any of `rights` (or owns it).
+pub fn others_with(sddl: &str, rights_wanted: u32) -> Result<Vec<String>, String> {
     let rest = sddl.strip_prefix("O:").ok_or("no owner")?;
     // (the only colons outside the ACEs follow the letters that start each part: O: G: D: S:)
     let colon = rest.find(':').ok_or("no permissions")?;
@@ -102,7 +116,8 @@ pub fn others_who_can_change(sddl: &str) -> Result<Vec<String>, String> {
             continue; // (only for what is made inside later, or for whoever makes or owns it)
         }
         let mask = rights_mask(rights).ok_or_else(|| format!("rights that can't be read: {rights}"))?;
-        if mask & CHANGE != 0 && !trusted(sid) && !others.iter().any(|o| o == sid) {
+        let named = |o: &String| o == sid || o.strip_prefix("owner ") == Some(sid);
+        if mask & rights_wanted != 0 && !trusted(sid) && !others.iter().any(named) {
             others.push(sid.to_string());
         }
     }
@@ -185,6 +200,46 @@ pub fn open_in_tree(root: &std::path::Path, most: usize) -> Vec<String> {
     found
 }
 
+/// The folders above `folder` that someone other than an administrator can rename or remove, or take
+/// `folder`'s way there out of (review 2026-12-11, finding 5: with `C:\Apps` open to users, one
+/// renamed it and made a `C:\Apps\PlanetPDF` of their own, whose "print service" then ran as SYSTEM).
+/// Each folder up to the drive itself: not renamable or removable by others (`MOVE`), and its parent
+/// doesn't let others take it out (`MOVE_CHILDREN`); none of them a link. One line per finding.
+#[cfg(windows)]
+pub fn open_above(folder: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut child = folder.to_path_buf();
+    while let Some(parent) = child.parent().map(|p| p.to_path_buf()) {
+        if parent.as_os_str().is_empty() {
+            break;
+        }
+        let names = |rights: u32, path: &std::path::Path| -> Result<Vec<String>, String> {
+            let sddl = crate::log::security_sddl(path).ok_or_else(|| format!("{} can't be checked", path.display()))?;
+            others_with(&sddl, rights)
+        };
+        let words = |others: Vec<String>| others.iter().map(|o| in_words(o)).collect::<Vec<_>>().join(", ");
+        if child != folder {
+            use std::os::windows::fs::MetadataExt;
+            if std::fs::symlink_metadata(&child).is_ok_and(|m| m.file_attributes() & 0x400 != 0) {
+                found.push(format!("{} is a link to another place", child.display()));
+            }
+            match names(MOVE, &child) {
+                Ok(others) if others.is_empty() => {}
+                Ok(others) => found.push(format!("{} can be renamed or removed by {}", child.display(), words(others))),
+                Err(why) => found.push(why),
+            }
+        }
+        match names(MOVE_CHILDREN, &parent) {
+            Ok(others) if others.is_empty() => {}
+            Ok(others) => found.push(format!("{} lets {} take {} out of it", parent.display(), words(others),
+                                             child.display())),
+            Err(why) => found.push(why),
+        }
+        child = parent;
+    }
+    found
+}
+
 /// What of PlanetPDF's install can be changed by someone other than an administrator: the
 /// service's program and its folder (`service_exe`: …\printer\planetpdf-print-service.exe), the
 /// install folder above it, and the launcher there. One line per finding; empty when it's closed.
@@ -195,6 +250,9 @@ pub fn open_parts(service_exe: &std::path::Path) -> Vec<String> {
     let root = folder.and_then(|f| f.parent());
     let launcher = root.map(|r| r.join("PlanetPDF.exe"));
     let parts = [Some(service_exe), folder, root, launcher.as_deref().filter(|l| l.is_file())];
+    if let Some(root) = root {
+        found.extend(open_above(root));  // (the folders above it: review 2026-12-11, finding 5)
+    }
     for part in parts.into_iter().flatten() {
         match path_open_to(part) {
             Ok(others) if others.is_empty() => {}
@@ -298,6 +356,32 @@ mod tests {
         // the user's own temporary folder: theirs to change
         assert!(!super::path_open_to(&std::env::temp_dir()).unwrap_or_default().is_empty());
         assert!(super::path_open_to(&system.join("no-such-file-here.dll")).is_err());
+    }
+
+    #[test]
+    fn folders_above_count_only_for_renaming_and_removing() {
+        use super::{others_with, MOVE, MOVE_CHILDREN};
+        // (the root of C:, as Windows sets it: users may make folders there, which is no threat)
+        let root = "O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464D:PAI(A;OICI;FA;;;BA)\
+                    (A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)(A;CI;LC;;;AU)(A;OICIIO;SDGXGWGR;;;AU)";
+        assert_eq!(others_with(root, MOVE_CHILDREN), Ok(vec![]));
+        assert_eq!(others_with(root, MOVE), Ok(vec![]));
+        // (a folder made there: signed-in users may modify it, so may rename it)
+        let apps = "O:BAD:AI(A;ID;FA;;;BA)(A;ID;FA;;;SY)(A;ID;0x1301bf;;;AU)(A;ID;0x1200a9;;;BU)";
+        assert_eq!(others_with(apps, MOVE), Ok(vec!["AU".to_string()]));
+        assert_eq!(others_with("O:BAD:(A;;FA;;;BA)(A;;DT;;;BU)", MOVE_CHILDREN), Ok(vec!["BU".to_string()]));
+        assert_eq!(others_with(PROGRAM_FILES, MOVE), Ok(vec![]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn program_files_has_nothing_open_above_it() {
+        let pf = std::env::var_os("ProgramFiles").map(std::path::PathBuf::from).unwrap();
+        assert_eq!(super::open_above(&pf.join("PlanetPDF-not-installed")), Vec::<String>::new());
+        let mine = std::env::temp_dir().join(format!("ppdf-above-{}", std::process::id())).join("PlanetPDF");
+        std::fs::create_dir_all(&mine).unwrap();
+        assert!(super::open_above(&mine).iter().any(|l| l.contains("can be renamed or removed")));
+        std::fs::remove_dir_all(mine.parent().unwrap()).unwrap();
     }
 
     #[test]

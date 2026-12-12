@@ -2,6 +2,39 @@
 <h1 id="top">What's New</h1>
 <p>The changes in each version of PlanetPDF, newest first. Help ▸ About PlanetPDF shows the same list.</p>
 
+<h2 id="v1-0-17">Version 1.0.17</h2>
+<!-- index: version 1.0.17; security fixes; updates; protected reader; install folder; attachments; command line -->
+<ul>
+  <li><b>Updates installed from inside PlanetPDF work for everyone again.</b> On Windows, an update installed
+    from the program (from 1.0.12 on) could leave the new version readable only by administrators. Version
+    1.0.17 unpacks updates into a folder every user can run, and repairs a version folder that was left
+    closed. If PlanetPDF won't start for standard users after an earlier update, run the 1.0.17 Setup.</li>
+  <li><b>Setup is more careful.</b> It checks for files in use before it removes anything, refuses an
+    install folder whose parent folders other users can change, and empties a folder only when it is the
+    one PlanetPDF was installed in. The print service is updated in place and restarted, and while it is
+    off the PlanetPDF printer really shows as paused.</li>
+  <li><b>The PlanetPDF printer holds a printout when it can't tell whose it is:</b> Windows gives it only
+    the user name, so when two accounts on the computer share that name (a local and a domain account,
+    say), the printout is held, even if only one of them is signed in. An administrator can choose
+    otherwise (see <a href="administrators.html#printout-names">Printouts and user names</a>).</li>
+  <li><b>PlanetPDF opens exactly what the protected reader checked</b>, never the file again from disk.
+    Create PDF from File, Create Multiple PDF Files, and Recognize Text in Multiple Files are checked
+    too, and files are recognized by their content, not their names. The command line reads a file
+    without the protected reader only when given <code>--unprotected</code>.</li>
+  <li><b>Attachments:</b> more Office formats that can carry macros can't be saved from a PDF, and every
+    attachment you save is marked as coming from the internet, so Windows and the Mac treat it with care.</li>
+  <li><b>Office files</b> are checked part by part by what each part really is, not by its name.</li>
+  <li><b>Sanitize</b> removes the names of hidden layers along with their content.</li>
+  <li><b>Signatures:</b> revocation answers count only when they really come from the signer's issuer, and
+    the status bar says "signed" only while a signature still covers the document.</li>
+  <li><b>Command line:</b> <code>combine --files-password</code>; <code>save-as-standard</code> stops
+    before writing anything for a protected file (PDF/A, PDF/X, and PDF/E can't be encrypted) unless
+    <code>--no-protect</code> is given; certificate-encrypted files can
+    be read with <code>--decrypt-with</code>.</li>
+  <li>Sanitize, Apply Redactions, and Preferences fit small screens (1024 × 768), and Esc in the Add Text
+    box drops a suggestion.</li>
+</ul>
+
 <h2 id="v1-0-16">Version 1.0.16</h2>
 <!-- index: version 1.0.16; Pages panel; Bookmarks panel; side panel collapsed -->
 <ul>

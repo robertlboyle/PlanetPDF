@@ -25,6 +25,7 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 
 OK, FAILED, USAGE, NOT_APPROVED, CHECK_FAILED, STOPPED = 0, 1, 2, 3, 4, 130
 
@@ -96,6 +97,14 @@ def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", help="Print the result as JSON")
     common.add_argument("--quiet", action="store_true", help="Don't show progress")
+    common.add_argument("--decrypt-with", metavar="DIGITAL_ID",
+                        help="A Digital ID file (.pfx / .p12) for inputs encrypted for certificates (without it, "
+                             "this computer's certificate store is tried)")
+    common.add_argument("--decrypt-password", metavar="SECRET",
+                        help="That Digital ID's password: - to be asked, or env:NAME")
+    common.add_argument("--unprotected", action="store_true",
+                        help="Read the input even when PlanetPDF's protected reader can't be locked on this computer "
+                             "(only for files you trust)")
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
     for group in dict.fromkeys(c.group for c in COMMANDS.values()):
         for cmd in (c for c in COMMANDS.values() if c.group == group):
@@ -289,8 +298,20 @@ def main(argv: list[str]) -> int:
         if value not in (None, False, []):
             raw[p.name] = value
     progress = Progress(ns.quiet)
+    unprotected = bool(getattr(ns, "unprotected", False))
+    if unprotected:
+        from planetpdf.core import policy
+
+        if policy.current().settings.get("offer_unprotected_open") is False:
+            print(f"planetpdf {cmd.name}: --unprotected isn't allowed on this computer: your administrator turned off "
+                  "opening files without protection.", file=sys.stderr)
+            return USAGE
     context = commands.Context(progress=progress, approve_signing=_approve,
-                               profile_root=_profile_root() if cmd.name == "signatures" else None)
+                               profile_root=_profile_root() if cmd.name == "signatures" else None,
+                               allow_unprotected=unprotected,
+                               decrypt_with=Path(ns.decrypt_with) if getattr(ns, "decrypt_with", None) else None,
+                               decrypt_password=_secret(getattr(ns, "decrypt_password", None),
+                                                        "The Digital ID's password") or "")
     try:
         result = commands.run(cmd.name, raw, context)
     except KeyboardInterrupt:

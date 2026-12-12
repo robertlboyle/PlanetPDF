@@ -259,7 +259,9 @@ class PreferencesDialog(QDialog):
             for box in contents[key]:
                 column.addWidget(box)
             column.addStretch(1)
-            self.pages.addWidget(page)
+            from planetpdf.ui import fit_screen
+
+            self.pages.addWidget(fit_screen.scrolling(page, self))  # (a long page scrolls on a small screen)
             QListWidgetItem(fa.icon(icon), label, self.page_list)
         self.page_list.setFixedWidth(self.page_list.sizeHintForColumn(0) + 28)
         self.page_list.currentRowChanged.connect(self._show_page)
@@ -277,7 +279,10 @@ class PreferencesDialog(QDialog):
         from planetpdf.ui import accessibility
 
         accessibility.put_first(self, self.page_list)  # (made after the pages: Tab reached it last)
-        self.resize(640, 440)  # (fits a 1366 x 768 screen at 125 % with room to spare)
+        from planetpdf.ui import fit_screen
+
+        fit_screen.cap_height(self)  # (never taller than the screen: review 2026-12-11, at 1024 x 768)
+        self.resize(640, min(440, self.maximumHeight()))
         self._refresh_certs()
         self.policy_note = QLabel("", self)
         self.policy_note.setStyleSheet("color: gray;")

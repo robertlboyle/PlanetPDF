@@ -135,7 +135,16 @@ reads the whole file in a <b>protected reader</b>: a separate part of PlanetPDF 
 other files, can't reach the network, and can't start other programs. It draws every page and
 reads every font, picture, comment, and form field there first. You see "Checking “name.pdf”
 safely" with the page it's on; it usually takes a moment. This happens whenever a file comes in:
-opening it, inserting its pages, replacing pages with it, comparing with it, and combining it.</p>
+opening it, inserting its pages, replacing pages with it, comparing with it, combining it, and turning
+it into a PDF (Create PDF from File, Create Multiple PDF Files, Recognize Text in Multiple Files).
+What PlanetPDF then opens is exactly what was checked: if the file is changed on disk meanwhile, the
+change isn't read. Whether a file is a PDF is decided by what is in it, not by its name.</p>
+<p>If the protected reader can't be locked on this computer (Windows can refuse, for example in a
+session without a desktop, or when PlanetPDF runs from a folder the reader isn't allowed to read),
+PlanetPDF asks once each time it runs whether to read files without that protection; with <b>Offer to
+open suspicious files without protection</b> turned off, it doesn't read them. The command line
+refuses such files unless you add <code>--unprotected</code>, which an administrator's policy can
+forbid.</p>
 <p>If a file makes the protected reader fail, PlanetPDF says the file is <b>suspicious</b> and
 doesn't read it. Files that make PDF programs fail are often made to attack them, although a badly
 damaged file can do this too. You can choose <b>Don't Open</b> (the default) or <b>Open Anyway (Not

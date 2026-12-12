@@ -271,6 +271,9 @@ def _refresh(args: list[str]) -> int:
     except OSError:
         pass
     close_install_folder(root, log_to)
+    said = U.share_version_folder(root / U.VERSIONS / str(U.current_version(root)))
+    if said:
+        log(log_to, said)
     source = root / U.VERSIONS / str(U.current_version(root)) / U.ROOT_FILES
     try:
         changed = U.update_root_files(root, source)
@@ -368,7 +371,8 @@ def _after_install_windows(root: Path, version: str, log_to: Path) -> None:
 
 
 def _tidy(args: list[str]) -> int:
-    """``--remove-old-versions ROOT --wait-pid PID``, as administrator: when the old program has
+    """``--remove-old-versions ROOT --wait-pid PID``, as administrator: the current version's folder
+    opened to users if it was shut (``U.share_version_folder``); then, when the old program has
     ended, every version folder but the current one that nobody runs is removed."""
     if not _is_admin():
         return 1
@@ -376,6 +380,13 @@ def _tidy(args: list[str]) -> int:
         root = trusted_root(Path(args[0]))
     except U.UpdateError:
         return 1
+    # First, before the old program ends and PlanetPDF is started again for the user: this new
+    # version was unpacked by the old one, and 1.0.12 to 1.0.16 left it open to administrators only.
+    current = U.current_version(root)
+    if current is not None:
+        said = U.share_version_folder(root / U.VERSIONS / str(current))
+        if said:
+            log(status_folder(root), said)
     if "--wait-pid" in args and sys.platform == "win32":
         from planetpdf.core import windows_elevate as E
 

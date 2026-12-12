@@ -74,7 +74,14 @@ class Reader:
         kind = str(header.get("filetype") or "pdf")
         if kind not in FILETYPES:
             raise ValueError(f"the reader doesn't read {kind!r} files")
-        doc = self.pymupdf.open(stream=body, filetype=kind)
+        try:
+            doc = self.pymupdf.open(stream=body, filetype=kind)
+        except Exception as error:
+            # (PyMuPDF says only "Failed to open stream"; MuPDF's own reason is the cause, such as
+            # "unknown encryption handler: 'Adobe.PubSec'", which tells PlanetPDF the file is
+            # certificate-encrypted)
+            cause = error.__cause__ or error.__context__
+            raise ValueError(f"{error} ({cause})" if cause is not None and str(cause) else str(error)) from None
         if doc.needs_pass:
             if not doc.authenticate(str(header.get("password") or "")):
                 doc.close()

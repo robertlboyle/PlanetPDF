@@ -48,10 +48,45 @@ def test_setup_checks_and_closes_the_folder_before_anything_is_copied():
     open before are dealt with before the copy, not after."""
     prepare = _function(SCRIPT.read_text(encoding="utf-8"), "function PrepareToInstall(")
     order = ["IsPlanetPDFFolder(App)", "DriveKeepsPermissions(App)", "check-folder", "ProtectFolder;",
-             "'stop'", "'uninstall'", "TakeOwnershipInside;", "EmptyFolder(App)", "TidyFolder;"]
+             "'stop'", "TakeOwnershipInside;", "SetFolderAside(App, Aside)", "EmptyFolder(Aside)", "TidyFolder;"]
     places = [prepare.index(step) for step in order]
     assert places == sorted(places)
     assert "if not FolderProtected then" in prepare  # (refused, never installed open)
+
+
+def test_setup_refuses_a_folder_others_can_move_or_claim():
+    """Review 2026-12-11, findings 5 and 6: a folder whose parent users could rename, and a folder of
+    other software with an empty PlanetPDF.exe and current.txt in it."""
+    text = SCRIPT.read_text(encoding="utf-8")
+    prepare = _function(text, "function PrepareToInstall(")
+    assert prepare.index("ParentsOpenMessage(App)") < prepare.index("check-folder")  # (before anything)
+    assert "'check-parents" in _function(text, "function ParentsOpenMessage(")
+    assert "ParentsOpenMessage(WizardDirValue)" in _function(text, "function NextButtonClick(")
+    claimed = _function(text, "function IsPlanetPDFFolder(")
+    assert "'InstallDir'" in claimed and "FileExists(Folder" not in claimed and "'\\current.txt'" not in claimed
+
+
+def test_a_file_in_use_stops_setup_before_anything_is_removed():
+    """Review 2026-12-11: in a folder that had been open, Setup removed the print service and the
+    installed PlanetPDF, then stopped on a file it couldn't remove, leaving no PlanetPDF at all. Now
+    the whole folder is moved aside in one step first; nothing is removed when that fails."""
+    prepare = _function(SCRIPT.read_text(encoding="utf-8"), "function PrepareToInstall(")
+    aside = prepare.index("if not SetFolderAside(App, Aside) then")
+    refused = prepare.index("exit;", aside)
+    assert prepare.rindex("RemovePrinterBeforeInstall") > refused  # (the service goes only after)
+    assert prepare.index("EmptyFolder(") > refused and "EmptyFolder(App)" not in prepare
+
+
+def test_removing_the_printer_says_when_it_could_not():
+    """Review 2026-12-11: with the Print Spooler stopped, /COMPONENTS="main" removed the service but
+    left the printer, pointing at a pipe no PlanetPDF service held."""
+    text = SCRIPT.read_text(encoding="utf-8")
+    remove = _function(text, "procedure RemovePrinterBeforeInstall;")
+    assert "'uninstall'" in remove and "PrinterLeft" in remove
+    assert "TellPrinterLeft;" in _function(text, "procedure CurStepChanged(")
+    setup = (ROOT / "printer" / "src" / "bin" / "setup.rs").read_text(encoding="utf-8")
+    start = setup.index("pub fn uninstall()")
+    assert "SpoolerRunning::start()" in setup[start:setup.index("pub fn ", start + 1)]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Inno Setup is Windows'")

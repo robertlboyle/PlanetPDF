@@ -458,12 +458,64 @@ def _part_problem(name: str, stream, workbook: bool, online: OnlineData | None =
     return ""
 
 
-def _size_problem(infos) -> str:
+CONTENT_TYPES = "[Content_Types].xml"
+# Parts whose content Office acts on when it opens or calculates the file: one of these that PlanetPDF
+# can't read as XML (a binary sheet, say) is refused, never passed on unread
+ACTIVE_KINDS = ("worksheet", "macrosheet", "dialogsheet", "chartsheet", "connections", "querytable", "externallink",
+                "pivotcache", "sheetmetadata", "richdata", "settings", "document.main", "template.main",
+                "sheet.main", "presentation.main", "slideshow.main", "slide+", "slidelayout", "slidemaster")
+
+
+class _Kinds:
+    """What ``[Content_Types].xml`` says each part is, as Office decides it (an Override by the part's
+    name, else a Default by its extension), whatever the part is called: Excel loads a worksheet named
+    ``sheet1.dat`` when the content types say it is one (review 2026-12-11, finding 8: PlanetPDF checked
+    only parts named ``.xml``, so such a sheet's formulas reached Excel unchecked)."""
+
+    def __init__(self, data: bytes | None):
+        self.defaults: dict[str, str] = {}
+        self.overrides: dict[str, str] = {}
+        if not data:
+            return
+        for element in ElementTree.fromstring(data):
+            local = element.tag.rsplit("}", 1)[-1]
+            kind = (element.get("ContentType") or "").strip().lower()
+            if local == "Default" and element.get("Extension"):
+                self.defaults[element.get("Extension").strip().lower()] = kind
+            elif local == "Override" and element.get("PartName"):
+                self.overrides[element.get("PartName").strip().lstrip("/").lower()] = kind
+
+    def of(self, name: str) -> str:
+        lower = name.lower()
+        return self.overrides.get(lower) or self.defaults.get(lower.rsplit(".", 1)[-1] if "." in lower else "", "")
+
+    def is_xml(self, name: str) -> bool:
+        kind = self.of(name)
+        return (name.lower().endswith((".xml", ".rels")) or kind.endswith("+xml")
+                or kind in ("application/xml", "text/xml"))
+
+    def unread_active(self, name: str) -> bool:
+        """An active part (``ACTIVE_KINDS``) that isn't XML, which PlanetPDF can't check."""
+        kind = self.of(name)
+        return not self.is_xml(name) and any(k in kind for k in ACTIVE_KINDS)
+
+
+def _kinds(archive: zipfile.ZipFile) -> _Kinds:
+    for info in archive.infolist():
+        if info.filename.lower() == CONTENT_TYPES.lower() and info.file_size <= MAX_XML_PART:
+            try:
+                return _Kinds(archive.read(info))
+            except ElementTree.ParseError:
+                raise PdfError(f"its part {CONTENT_TYPES} can't be read") from None
+    return _Kinds(None)
+
+
+def _size_problem(infos, kinds: _Kinds | None = None) -> str:
     """Why the parts are too big to unpack safely ("" = they aren't)."""
     total = 0
     for info in infos:
         total += info.file_size
-        xml = info.filename.lower().endswith((".xml", ".rels"))
+        xml = kinds.is_xml(info.filename) if kinds is not None else info.filename.lower().endswith((".xml", ".rels"))
         if info.file_size > (MAX_XML_PART if xml else MAX_PART):
             return f"its part {info.filename} is too big to check ({info.file_size // (1024 * 1024):,} MB unpacked)"
         if info.file_size > RATIO_FROM and info.file_size > MAX_RATIO * max(info.compress_size, 1):
@@ -500,10 +552,20 @@ def _unlinked_copy(source: Path, target: Path, workbook: bool | None = None, *, 
             why = _size_problem(infos)
             if why:
                 raise refuse(why)
+            try:
+                kinds = _kinds(original)
+            except PdfError as exc:
+                raise refuse(str(exc)) from None
+            why = _size_problem(infos, kinds)
+            if why:
+                raise refuse(why)
             with zipfile.ZipFile(target, "w") as copy:
                 for info in infos:
                     lower = info.filename.lower()
-                    if not lower.endswith((".xml", ".rels")):
+                    if kinds.unread_active(info.filename):
+                        raise refuse(f"its part {info.filename} is a kind PlanetPDF can't check "
+                                     f"({kinds.of(info.filename)})")
+                    if not kinds.is_xml(info.filename):
                         with original.open(info) as part, copy.open(info, "w") as written:
                             shutil.copyfileobj(part, written, 1024 * 1024)
                         continue
@@ -647,7 +709,11 @@ def safe_copy(source: Path, folder: Path, *, allow_online: bool = False) -> Path
                                       "safely first")
         from planetpdf.core import windows_office
 
-        middle = Path(folder) / f"converted{CONVERTED[suffix]}"
+        import secrets
+
+        # (a name of its own: a file called converted.doc used to have its copy written over the
+        # converted one while it was being read; review 2026-12-11, finding 14)
+        middle = Path(folder) / f"planetpdf-converting-{secrets.token_hex(6)}{CONVERTED[suffix]}"
         windows_office.convert_old(source, middle)  # (OfficeRefused when it can't)
         target = target.with_suffix(CONVERTED[suffix])
         _unlinked_copy(middle, target, allow_online=allow_online, shown_name=source.name)

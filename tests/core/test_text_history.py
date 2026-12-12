@@ -71,3 +71,16 @@ def test_private_numbers_are_remembered_only_when_the_user_says_so(tmp_path):
     assert TextHistory.load(path, keep_private=True).entries == ["Robert Boyle", "SSN 123-45-6789"]
     assert TextHistory.load(path).entries == ["Robert Boyle"]  # (the option off: not offered)
     assert history.forget_private() == 1 and history.entries == ["Robert Boyle"]
+
+
+def test_text_not_kept_any_more_leaves_the_file_at_once(tmp_path):
+    """Review 2026-12-11, finding 11: after a policy turned off keeping private numbers, a card number
+    stayed in the file (only hidden from suggestions), and the Forget count was one short."""
+    import json
+
+    path = tmp_path / "text-history.json"
+    path.write_text(json.dumps({"version": 1, "entries": ["Card 4111 1111 1111 1111", "Acme Corp."]}), encoding="utf-8")
+    history = TH.TextHistory.load(path, keep_private=False)
+    assert history.entries == ["Acme Corp."]
+    assert "4111" not in path.read_text(encoding="utf-8")
+    assert len(json.loads(path.read_text(encoding="utf-8"))["entries"]) == len(history.entries)

@@ -13,6 +13,16 @@ from planetpdf.core import update as U
 BASE = "https://updates.example.com/planetpdf/"
 
 
+@pytest.fixture(autouse=True)
+def _nothing_open_above(monkeypatch):
+    """The tests' install folders are in the user's own folder, which the user can move: what is
+    above them never decides a test here (tests/core/test_windows_acl.py checks that rule)."""
+    if sys.platform == "win32":
+        from planetpdf.core import windows_acl
+
+        monkeypatch.setattr(windows_acl, "open_above", lambda folder: [])
+
+
 def _zip(files: dict[str, bytes]) -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
@@ -203,6 +213,9 @@ def test_an_install_others_can_change_gets_no_administrator_step(finishing, monk
     administrator there, and the user is told to have the installer run."""
     H, E, root, folder, args = finishing
     monkeypatch.undo()  # (the real check: this test's folder is the user's own, so others' to change)
+    from planetpdf.core import windows_acl
+
+    monkeypatch.setattr(windows_acl, "open_above", lambda folder: [])  # (what is inside the folder decides here)
     monkeypatch.setattr(E, "is_admin", lambda: False)
     asked = []
     monkeypatch.setattr(E, "run_elevated", lambda command: asked.append(command) or 0)
@@ -383,14 +396,21 @@ def test_updates_replace_the_launchers_and_the_print_service(tmp_path, monkeypat
     (new / "PlanetPDF.com").write_bytes(b"same console")
     (new / "printer" / "planetpdf-print-service.exe").write_bytes(b"new service")
     calls = []
-    monkeypatch.setattr(U, "_service_state", lambda: "STOPPED" if ("stop",) in calls else "RUNNING")
-    monkeypatch.setattr(U, "_sc", lambda *args: calls.append(args[:1]) or "")
+    service = root / "printer" / "planetpdf-print-service.exe"
+
+    def sc(*args):
+        calls.append((args[0], service.read_bytes()))
+        return ""
+
+    monkeypatch.setattr(U, "_service_state", lambda: "STOPPED" if calls and calls[-1][0] == "stop" else "RUNNING")
+    monkeypatch.setattr(U, "_sc", sc)
     changed = U.update_root_files(root, new)
     assert sorted(changed) == ["PlanetPDF.exe", r"printer\planetpdf-print-service.exe"]
     assert (root / "PlanetPDF.exe").read_bytes() == b"new launcher"
-    assert (root / "printer" / "planetpdf-print-service.exe").read_bytes() == b"new service"
-    # stopped while replaced, set to start again by itself if it ever ends, started again
-    assert calls == [("stop",), ("failure",), ("start",)]
+    assert service.read_bytes() == b"new service"
+    # replaced while it runs (review 2026-12-11: a cut-off update left it stopped), set to start again by
+    # itself if it ever ends, then restarted on the new program
+    assert calls == [("failure", b"new service"), ("stop", b"new service"), ("start", b"new service")]
     assert not list(root.glob("*.old")) and not list(root.glob("*.new"))
     assert U.update_root_files(root, new) == []  # (nothing to change the second time)
 
@@ -663,5 +683,61 @@ def test_a_new_printer_setup_program_has_its_checksum_recorded(tmp_path, monkeyp
     monkeypatch.setattr(U, "_service_state", lambda: "STOPPED")
     monkeypatch.setattr(U, "_sc", lambda *args: "")
     monkeypatch.setattr(U, "record_printer_setup", lambda program: recorded.append(program.read_bytes()))
-    assert U.update_root_files(root, new) == [f"printer\{U.PRINTER_SETUP}"]
+    assert U.update_root_files(root, new) == [f"printer\\{U.PRINTER_SETUP}"]
     assert recorded == [b"new setup"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows permissions")
+def test_the_new_version_folder_takes_the_install_folders_permissions(server, tmp_path):
+    """Review 2026-12-11, finding 1: unpacked in a tempfile.mkdtemp folder, the new version could be
+    opened by administrators only."""
+    from planetpdf.core import windows_acl as A
+
+    root = tmp_path / "PlanetPDF"
+    (root / U.VERSIONS).mkdir(parents=True)
+    server("1.1.0")
+    signed = U.check(BASE, "1.0.0", key=server.key, opener=server.opener)
+    zip_path = U.download(BASE, signed, tmp_path / "dl", opener=server.opener)
+    assert U.apply(root, zip_path, signed.manifest, signed.signature, key=server.key) == "1.1.0"
+    folder = root / U.VERSIONS / "1.1.0"
+    assert not A.shut_to_users(A.sddl_of(folder))
+    assert "P" not in A.sddl_of(folder).split("D:")[1].split("(")[0]  # (inherits from versions\)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows permissions")
+def test_the_new_versions_own_tidy_step_opens_a_folder_an_old_updater_shut(tmp_path, monkeypatch):
+    """Review 2026-12-11, finding 1: PlanetPDF 1.0.12 to 1.0.16 install the next version themselves,
+    into a folder only administrators can open; the new version's tidy step (which the old
+    installing step starts) opens it before the old program ends and PlanetPDF starts again."""
+    import tempfile
+
+    from planetpdf.core import update_helper as H
+    from planetpdf.core import windows_acl as A
+    from planetpdf.core import windows_elevate as E
+
+    root = tmp_path / "PlanetPDF"
+    (root / U.VERSIONS).mkdir(parents=True)
+    shut = Path(tempfile.mkdtemp(dir=root / U.VERSIONS))
+    if not A.shut_to_users(A.sddl_of(shut)):
+        pytest.skip("this Python's mkdtemp doesn't protect its folder")
+    (shut / U.EXE_NAME).write_bytes(b"exe")
+    shut.rename(root / U.VERSIONS / "1.0.17")
+    (root / U.CURRENT_FILE).write_text("1.0.17", encoding="utf-8")
+    order = []
+    monkeypatch.setattr(H, "_is_admin", lambda: True)
+    monkeypatch.setattr(H, "trusted_root", lambda claimed: root)
+    monkeypatch.setattr(E, "wait_for_process", lambda pid, ms: order.append(
+        ("wait", A.shut_to_users(A.sddl_of(root / U.VERSIONS / "1.0.17")))))
+    assert H._tidy([str(root), "--wait-pid", "123"]) == 0
+    assert order == [("wait", False)]  # (opened before waiting for the old program)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows permissions")
+def test_no_administrator_step_under_a_folder_others_can_move(monkeypatch, tmp_path):
+    """Review 2026-12-11, finding 5: a folder above PlanetPDF's that users can rename."""
+    from planetpdf.core import windows_acl
+
+    monkeypatch.setattr(windows_acl, "open_above", lambda folder: [r"C:\Apps can be renamed or removed by AU"])
+    monkeypatch.setattr(windows_acl, "open_in_tree", lambda root: pytest.fail("looked inside first"))
+    said = U.elevation_refusal(tmp_path)
+    assert "move a folder above PlanetPDF's" in said and r"C:\Apps" in said

@@ -227,6 +227,12 @@ def test_a_user_who_cant_install_is_told_once_and_nothing_downloads(win, tmp_pat
 # --- the install folder's own programs (security list 2026-11-26, item 6) ---------------------------
 
 
+@pytest.fixture(autouse=True)
+def _printing_on(monkeypatch):
+    """Whether this computer's own PlanetPDF printer runs never decides a test."""
+    monkeypatch.setattr(U, "print_service_stopped", lambda: False)
+
+
 def test_an_install_with_an_older_print_service_is_said_once_and_can_be_brought_up_to_date(
         win, tmp_path, monkeypatch):
     stale = [r"printer\planetpdf-print-service.exe", "PlanetPDF.exe"]
@@ -301,3 +307,30 @@ def test_the_download_question_gives_the_size_in_megabytes(win, tmp_path, monkey
     signed = type("S", (), {"release": type("R", (), {"version": "2.0", "size": 288_248_000, "notes": ""})()})()
     m.offer_download(signed, asked=True)
     assert "The download is 288.2 MB." in shown[-1]
+
+
+def test_a_print_service_left_stopped_is_said_to_a_standard_user_and_restarted_by_an_administrator(
+        win, tmp_path, monkeypatch):
+    """Review 2026-12-11: an update cut off part way left the print service stopped, and a standard
+    user starting PlanetPDF was told nothing about the printer."""
+    stale, stopped = [r"printer\planetpdf-print-service.exe"], [True]
+    monkeypatch.setattr(U, "stale_root_files", lambda root, source=None: list(stale))
+    monkeypatch.setattr(U, "print_service_stopped", lambda: stopped[0])
+    monkeypatch.setattr(U, "user_may_install", lambda root: False)
+    m = _manager(win, tmp_path)
+    told = []
+    monkeypatch.setattr(m, "show_box", lambda box: told.append(box.text() + " " + box.informativeText()))
+    assert m.check_install_parts() is True
+    assert "printing to the PlanetPDF printer doesn't work" in told[0] and "Ask whoever" in told[0]
+    stale.clear()  # (every file in place, the service still stopped)
+    win.settings.install_parts_noticed = ""
+    assert m.check_install_parts() is True and "its service isn't running" in told[1]
+    monkeypatch.setattr(U, "user_may_install", lambda root: True)
+    win.settings.install_parts_noticed = ""
+    asked, said = [], []
+    _answer(monkeypatch, asked, "Start Now")
+    monkeypatch.setattr(m, "show_box", lambda box: box.exec())
+    monkeypatch.setattr(win, "show_message", lambda title, text: said.append(text))
+    monkeypatch.setattr(m, "run_as_administrator", lambda command: stopped.__setitem__(0, False) or 0)
+    assert m.check_install_parts() is True and "its service isn't running" in asked[0]
+    assert said == ["PlanetPDF's install is up to date now."]

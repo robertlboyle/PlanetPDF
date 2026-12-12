@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pymupdf
 
+from planetpdf.core import checked_open
 from planetpdf.core.document import PdfError
 from planetpdf.core.signing.providers.base import SigningProvider, TrustStore
 from planetpdf.core.storage.files import remove_quietly, replace_with_retry, temp_path_beside
@@ -52,7 +53,7 @@ def _pdf_box(doc: pymupdf.Document, page_index: int, rect) -> tuple[float, float
 
 
 def _has_signature(path: Path) -> bool:
-    with pymupdf.open(path) as doc:
+    with checked_open.open_path(path) as doc:
         for page in doc:
             for widget in page.widgets():
                 if widget.field_type == pymupdf.PDF_WIDGET_TYPE_SIGNATURE and widget.field_value:
@@ -61,7 +62,7 @@ def _has_signature(path: Path) -> bool:
 
 
 def _unique_field_name(path: Path) -> str:
-    with pymupdf.open(path) as doc:
+    with checked_open.open_path(path) as doc:
         existing = {w.field_name for page in doc for w in page.widgets()}
     n = 1
     while f"Signature{n}" in existing:
@@ -87,7 +88,7 @@ def sign_pdf(
     from pyhanko.sign import fields, signers, timestamps
 
     source, target = Path(source), Path(target)
-    with pymupdf.open(source) as doc:
+    with checked_open.open_path(source) as doc:
         if doc.needs_pass or doc.is_encrypted:
             raise PdfError("Password-protected PDFs can't be signed yet. Save an unprotected copy first.")
         if not 0 <= page_index < doc.page_count:
@@ -141,7 +142,7 @@ def sign_pdf(
 
     tmp = temp_path_beside(target)
     try:
-        with open(source, "rb") as inf:
+        with io.BytesIO(checked_open.read_path(source)) as inf:  # (the bytes checked, never the file again)
             writer = IncrementalPdfFileWriter(inf, strict=False)
             # (box None: an invisible signature field)
             fields.append_signature_field(writer, sig_field_spec=fields.SigFieldSpec(name, box=box, on_page=page_index))
@@ -209,7 +210,7 @@ def validate_signatures(path: Path, trust: TrustStore | None = None, *,
     intermediates = trust.intermediates() if trust is not None else []
     results = []
     try:
-        data = Path(path).read_bytes()
+        data = checked_open.read_path(path)
     except OSError as exc:
         raise PdfError(f"The signatures couldn't be read: {exc}") from exc
     try:
@@ -242,7 +243,8 @@ def validate_signatures(path: Path, trust: TrustStore | None = None, *,
             continue
         # "Checked" only when a revocation server answered (security review 2026-11-27, finding
         # 15: an OCSP address with nothing listening, or none at all, said "checked online")
-        answered = check_revocation and _revocation_answered(context, getattr(status, "signing_cert", None))
+        answered = check_revocation and _revocation_answered(context, getattr(status, "signing_cert", None),
+                                                             getattr(status, "validation_path", None))
         results.append(_summarize(sig.field_name, status, getattr(sig, "docmdp_level", None), answered,
                                   asked=check_revocation, locked=revocation_locked))
     try:
@@ -392,7 +394,7 @@ def _cms_signer(contents: bytes) -> str:
     return chosen.subject.native.get("common_name") or chosen.subject.human_friendly
 
 
-def _revocation_answered(context, cert=None) -> bool:
+def _revocation_answered(context, cert=None, path=None) -> bool:
     """Whether a revocation server answered *for the signer's certificate*: an OCSP response naming
     its serial number, or a revocation list from its issuer (security review 2026-12-07, finding 6: a
     list fetched only for an intermediate said "checked online")."""
@@ -402,18 +404,71 @@ def _revocation_answered(context, cert=None) -> bool:
         return False
     if cert is None:
         return bool(ocsps or crls)
+    # Matched strictly (review 2026-12-11, finding 13): an OCSP answer must name the signer's serial
+    # number *and* its issuer, by the hashes of the issuer's name and key; a revocation list must be
+    # signed by the issuer's key, not only carry its name. Without the issuer's certificate nothing
+    # counts: "unknown", never "checked".
+    try:
+        issuers = [c for c in context.certificate_registry.retrieve_by_name(cert.issuer)]
+    except Exception:  # noqa: BLE001
+        issuers = []
+    try:  # (and the chain the signature was validated through: ``path``)
+        issuers += [c for c in path.iter_certs(include_root=True)
+                    if getattr(c, "subject", None) == cert.issuer and c not in issuers]
+    except Exception:  # noqa: BLE001 (no path, or one that can't be walked)
+        pass
+    if not issuers:
+        return False
     for response in ocsps:
         try:
             data = response["response_bytes"]["response"].parsed["tbs_response_data"]
-            if any(r["cert_id"]["serial_number"].native == cert.serial_number for r in data["responses"]):
-                return True
+            for single in data["responses"]:
+                cert_id = single["cert_id"]
+                if cert_id["serial_number"].native == cert.serial_number and _names_issuer(cert_id, cert, issuers):
+                    return True
         except Exception:  # noqa: BLE001 (an answer that can't be read doesn't count)
             continue
     for crl in crls:
         try:
-            if crl["tbs_cert_list"]["issuer"] == cert.issuer:
+            if crl["tbs_cert_list"]["issuer"] == cert.issuer and _signed_by_one_of(crl, issuers):
                 return True
         except Exception:  # noqa: BLE001
+            continue
+    return False
+
+
+def _names_issuer(cert_id, cert, issuers) -> bool:
+    """An OCSP CertID's issuer name and key hashes are those of ``cert``'s issuer (one of ``issuers``)."""
+    import hashlib
+
+    algorithm = cert_id["hash_algorithm"]["algorithm"].native
+    try:
+        name_hash = hashlib.new(algorithm, cert.issuer.dump()).digest()
+    except (ValueError, TypeError):
+        return False
+    if cert_id["issuer_name_hash"].native != name_hash:
+        return False
+    key_hash = cert_id["issuer_key_hash"].native
+    for issuer in issuers:
+        bits = issuer.public_key["public_key"].contents[1:]  # (the key's bits, without the unused-bits byte)
+        if hashlib.new(algorithm, bits).digest() == key_hash:
+            return True
+    return False
+
+
+def _signed_by_one_of(crl, issuers) -> bool:
+    """The revocation list's signature checks out with one of ``issuers``' keys."""
+    from cryptography import x509
+
+    try:
+        loaded = x509.load_der_x509_crl(crl.dump())
+    except ValueError:
+        return False
+    for issuer in issuers:
+        try:
+            if loaded.is_signature_valid(x509.load_der_x509_certificate(issuer.dump()).public_key()):
+                return True
+        except (ValueError, TypeError):
             continue
     return False
 

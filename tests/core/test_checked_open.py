@@ -84,3 +84,88 @@ def test_the_command_line_never_opens_a_suspicious_file(checked_open_on, crashin
 
 def test_the_command_line_checks_then_works(checked_open_on, tmp_path):
     assert commands.run("info", {"file": str(_pdf(tmp_path / "a.pdf"))})["pages"] == 3
+
+
+# --- review 2026-12-11: the bytes checked are the bytes read; content decides; errors and lost locks fail
+
+
+def test_what_a_file_is_comes_from_its_content():
+    from planetpdf.core import checked_open as CO
+
+    assert CO.sniff(b"%PDF-1.7\n...") == "pdf" and CO.sniff(b"junk\n%PDF-1.4") == "pdf"
+    assert CO.sniff(b"\x89PNG\r\n\x1a\n...") == "png" and CO.sniff(b"PK\x03\x04") is None
+    assert CO.filetype_of("x.dat", b"%PDF-1.7") == "pdf"  # (finding 4: a PDF named .dat)
+    assert CO.filetype_of("x.xps", b"PK\x03\x04") == "xps" and CO.filetype_of("x.docx", b"PK\x03\x04") is None
+    assert CO.filetype_of("id.pfx", b"0\x82\x05") is None
+
+
+def test_the_document_opened_is_the_one_checked_even_if_the_file_is_swapped(tmp_path):
+    """Finding 3: PlanetPDF read the file again after the check, so a file swapped meanwhile was opened
+    unchecked."""
+    from planetpdf.core import checked_open as CO
+    from planetpdf.core.document import PdfSession
+
+    path = _pdf(tmp_path / "a.pdf", 3)
+    CO.check(path.read_bytes(), "a.pdf", path=path)  # (with the check off, the bytes are still kept)
+    _pdf(tmp_path / "swap.pdf", 1)
+    (tmp_path / "swap.pdf").replace(path)  # (swapped after the check)
+    session = PdfSession.open(path)
+    assert session.page_count == 3
+    session.close()
+    session = PdfSession.open(path)  # (outside a command: given once; Revert reads the file as it is)
+    assert session.page_count == 1
+    session.close()
+
+
+def test_a_command_reads_only_what_was_checked(checked_open_on, tmp_path, monkeypatch):
+    """Finding 3 on the command line, and finding 4: a PDF named .dat is checked too."""
+    path = _pdf(tmp_path / "a.dat", 3)
+    real = checked_open_on.check
+    seen = []
+
+    def check(data, name, *args, **kwargs):
+        seen.append(name)
+        result = real(data, name, *args, **kwargs)
+        _pdf(tmp_path / "swap.pdf", 1).replace(path)  # (swapped while it was being checked)
+        return result
+
+    monkeypatch.setattr(checked_open_on, "check", check)
+    assert commands.run("info", {"file": str(path)})["pages"] == 3
+    assert seen == ["a.dat"]
+    assert not checked_open_on._checked  # (nothing kept once the command ended)
+
+
+def test_an_error_reading_the_whole_document_is_suspicious(checked_open_on, tmp_path, monkeypatch):
+    """Finding 3: an error in the step that reads every object was taken as clean, and PlanetPDF
+    then parsed the rest of the file itself (a cycle in the page tree)."""
+    real = sandbox.Reader.request
+
+    def request(self, op, body=b"", timeout=sandbox.REQUEST_SECONDS, **fields):
+        if op == "check_document":
+            raise sandbox.ReaderError("cycle in page tree")
+        return real(self, op, body, timeout, **fields)
+
+    monkeypatch.setattr(sandbox.Reader, "request", request)
+    with pytest.raises(checked_open_on.SuspiciousFile, match="whole document"):
+        checked_open_on.check(_pdf(tmp_path / "a.pdf").read_bytes(), "a.pdf")
+
+
+def test_a_reader_that_isnt_locked_is_refused_unless_allowed(checked_open_on, tmp_path, monkeypatch):
+    """Finding 2: without a desktop the reader ran unlocked, and the command line went on with one line
+    of warning."""
+    real = sandbox.start_reader
+    monkeypatch.setattr(checked_open_on.sandbox, "start_reader", lambda lock=True: real(lock=False))
+    path = _pdf(tmp_path / "a.pdf", 1)
+    with pytest.raises(checked_open_on.UnprotectedReader):
+        checked_open_on.check(path.read_bytes(), "a.pdf")
+    assert checked_open_on.check(path.read_bytes(), "a.pdf", unprotected_ok=True).pages == 1
+    with pytest.raises(PdfError, match="--unprotected"):
+        commands.run("info", {"file": str(path)})
+    allowed = commands.Context(allow_unprotected=True)
+    assert commands.run("info", {"file": str(path)}, allowed)["pages"] == 1
+
+
+def test_the_command_line_keeps_no_spare_reader(checked_open_on, tmp_path):
+    """Finding 2: one reader per command was left running after the command ended."""
+    commands.run("info", {"file": str(_pdf(tmp_path / "a.pdf", 1))})
+    assert checked_open_on._spare is None and not checked_open_on._starting.is_set()

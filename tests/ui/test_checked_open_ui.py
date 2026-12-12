@@ -98,16 +98,48 @@ def test_every_way_in_goes_through_the_check(window, tmp_path, monkeypatch):
     when the check says no)."""
     checked = []
     monkeypatch.setattr(window, "check_untrusted",
-                        lambda data, name, title, password=None, filetype="pdf": checked.append((name, title)))
+                        lambda data, name, title, password=None, filetype="pdf", path=None: checked.append((name, title)))
     a, b, c = (_pdf(tmp_path / f"{n}.pdf") for n in "abc")
     assert not window.open_file(a)
     monkeypatch.undo()
     assert window.open_file(a)  # (now really open, to insert into)
     monkeypatch.setattr(window, "check_untrusted",
-                        lambda data, name, title, password=None, filetype="pdf": checked.append((name, title)))
+                        lambda data, name, title, password=None, filetype="pdf", path=None: checked.append((name, title)))
     assert not window.insert_pages_from_file(b, 0)
     assert not window.replace_pages([0], b)
     assert window.compare_documents(b) is None
     assert not window.combine_files([b, c], tmp_path / "out.pdf", CombineOptions())
-    assert [t for _, t in checked] == ["Open", "Insert Pages", "Replace Pages", "Compare Documents", "Combine Files"]
+    assert not window.create_pdf_from_file(c)  # (review 2026-12-11, finding 4: the Create tools too)
+    from planetpdf.ui.batch_ui import BatchUi
+
+    assert BatchUi(window).create_multiple([b, c], tmp_path / "made") == []
+    assert [t for _, t in checked] == ["Open", "Insert Pages", "Replace Pages", "Compare Documents", "Combine Files",
+                                       "Create PDF", "Create Multiple PDF Files", "Create Multiple PDF Files"]
     assert window.session.page_count == 2  # (nothing came in)
+    assert not (tmp_path / "made").exists() or not list((tmp_path / "made").iterdir())
+
+
+def test_a_comment_naming_certificate_encryption_doesnt_make_a_file_certificate_encrypted(
+        checked_open_on, window, tmp_path, monkeypatch):
+    """Review 2026-12-11, finding 4: "/Adobe.PubSec" in a comment brought up the Digital ID question
+    without the reader; now the reader, which parses the file, decides."""
+    path = tmp_path / "plain.pdf"
+    data = _pdf(tmp_path / "x.pdf", 1).read_bytes().replace(b"%PDF-1.7", b"%PDF-1.7\n% /Adobe.PubSec", 1)
+    path.write_bytes(data)
+    monkeypatch.setattr(window, "open_certificate_encrypted", lambda *a, **k: pytest.fail("asked for a Digital ID"))
+    assert window.open_file(path) and window.session.page_count == 1
+
+
+def test_a_reader_that_isnt_locked_is_asked_about_once_a_run(checked_open_on, window, tmp_path, monkeypatch):
+    """Review 2026-12-11, finding 2: an unlocked reader was used without a word in the window."""
+    real = sandbox.start_reader
+    monkeypatch.setattr(sandbox, "start_reader", lambda lock=True: real(lock=False))
+    monkeypatch.setattr(MainWindow, "_unprotected_allowed", False)
+    asked = []
+    monkeypatch.setattr(window, "open_suspicious_anyway",
+                        lambda text, suspicious=True: asked.append((text, suspicious)) or len(asked) > 1)
+    path = _pdf(tmp_path / "a.pdf")
+    assert not window.open_file(path)  # (Don't Open)
+    assert "couldn't be locked" in asked[0][0] and asked[0][1] is False
+    assert window.open_file(path) and window.open_file(_pdf(tmp_path / "b.pdf"))
+    assert len(asked) == 2  # (once a run, after a yes)

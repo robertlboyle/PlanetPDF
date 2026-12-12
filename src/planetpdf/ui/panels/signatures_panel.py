@@ -74,7 +74,10 @@ class SignaturesPanel(QWidget):
             text = f"{len(statuses)} signature(s). Overall: {VERDICT_STYLE[worst][0]}."
             if any(s.verdict in (Verdict.VALID, Verdict.VALID_UNTRUSTED) and not s.revocation_checked
                    for s in statuses):  # (said up front, not only in each one's details: security review 2026-11-25)
-                text += " Whether the certificates were revoked wasn't checked (Preferences ▸ Signatures)."
+                # (an administrator's policy: not a setting the user can change; review 2026-12-11, finding 10)
+                where = ("your administrator set this for this computer"
+                         if self._window.settings.locked("check_revocation") else "Preferences ▸ Signatures")
+                text += f" Whether the certificates were revoked wasn't checked ({where})."
             self.summary.setText(text)
         self.check_button.setEnabled(self._window.session is not None)
         self.sign_button.setEnabled(self._window.session is not None)

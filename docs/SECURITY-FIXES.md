@@ -230,3 +230,52 @@ is first read in full by a locked-down reader process: AppContainer and a Job ob
 the macOS sandbox, and Landlock with seccomp on Linux. Only after that does PlanetPDF read it. A
 file that makes the reader fail is called suspicious, and Don't Open is the default. Administrators
 can make PlanetPDF never open such files. See [SANDBOX-PLAN.md](SANDBOX-PLAN.md).
+
+## 1.0.17: updates, the protected reader, the install folder, and Office
+
+**Updates and Setup (Windows)**
+- An update installed from inside PlanetPDF is unpacked into a folder under `versions\` that
+  inherits the install's permissions, so standard users and the protected reader can run it. The
+  new version's clean-up step repairs a version folder that an earlier update left readable only
+  by administrators.
+- Setup checks for files in use before it removes anything, sets an open folder aside in one step,
+  and empties a folder that isn't empty only when it is the one recorded as PlanetPDF's install.
+- Setup and the updater refuse an install folder whose parent folders non-administrators can rename,
+  remove, or take children out of.
+- The print service is replaced while it runs and then restarted. While it is off, the PlanetPDF
+  printer is really paused (the printer's state was read with too small a buffer, so it never was).
+  Removing the printer starts a stopped Print Spooler first.
+- A printout that Windows names only by a user name two accounts share (a local and a domain account)
+  is held, even with only one of them signed in; `StrictPrintoutNames` = 0 gives it to the one signed in.
+
+**The protected reader**
+- PlanetPDF opens the bytes the reader checked, never the file again from disk.
+- Files are recognized by their content (a PDF with another file name is still checked), and
+  certificate encryption by the reader, not by a string anywhere in the file.
+- An error while reading the whole document counts as a failure.
+- Create PDF from File, Create Multiple PDF Files, and Recognize Text in Multiple Files go through
+  the same check.
+- A reader that can't be locked is never used silently: the window asks (or refuses when the policy
+  says so), the command line needs `--unprotected`, and the API never reads unprotected. The command
+  line leaves no reader running.
+
+**Office and attachments**
+- Office parts are found and checked by their declared content types, as Office does: any XML part
+  is checked whatever its name, and an active part that isn't XML is refused.
+- More formats that carry macros are never saved from a PDF (`.xlsb`, `.xls`, `.doc`, `.ppt`, `.slk`,
+  `.iqy`, and others), and every saved attachment is marked as coming from the internet.
+- The converted copy of an old-format file has a random name.
+
+**Policy and the command line**
+- `PLANETPDF_MANAGED` can only make the rules stricter in an installed copy.
+- `save-as-standard` stops before writing anything for a protected input (PDF/A, PDF/X, and PDF/E
+  can't be encrypted) unless `--no-protect` is given.
+- A password given for an unprotected file isn't treated as its protection.
+- Commands open certificate-encrypted inputs, and the decrypted bytes are checked in the reader.
+- A text history the policy filters is rewritten when it is loaded.
+
+**Signatures and Sanitize**
+- An OCSP answer counts only when it names the signer's issuer by name and key hash; a revocation
+  list only when its signature verifies with the issuer's key.
+- The status bar says "signed" only while a signature still covers the document.
+- Sanitize removes hidden layers' definitions, so their names are gone too.

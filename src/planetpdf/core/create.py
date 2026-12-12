@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pymupdf
 
+from planetpdf.core import checked_open
 from planetpdf.core.document import PdfError
 
 LETTER = pymupdf.paper_rect("letter")
@@ -27,13 +28,13 @@ def pdf_from_file(path: Path) -> bytes:
     path = Path(path)
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        return path.read_bytes()
+        return checked_open.read_path(path)
     if suffix not in CONVERTIBLE:
         raise PdfError(f"{path.name}: PlanetPDF can't convert {suffix or 'this kind of'} files to PDF.")
     if suffix == ".txt":
-        return pdf_from_text(path.read_text(encoding="utf-8", errors="replace"))
+        return pdf_from_text(checked_open.read_path(path).decode("utf-8", errors="replace"))
     try:
-        with pymupdf.open(path) as src:
+        with checked_open.open_path(path) as src:
             return src.tobytes() if src.is_pdf else src.convert_to_pdf()
     except (RuntimeError, ValueError) as exc:
         raise PdfError(f"{path.name} couldn't be converted: {exc}") from exc

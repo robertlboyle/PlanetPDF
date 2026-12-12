@@ -123,3 +123,60 @@ def test_a_tree_is_open_if_anything_in_it_is(tmp_path):
     subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(closed)], check=True, capture_output=True)
     assert any(line.startswith(str(link)) and "a link to another place" in line
                for line in A.open_in_tree(tmp_path, most=50))
+
+
+# What tempfile.mkdtemp gives a folder on Windows since Python 3.13, as the update's staging
+# folder had (review 2026-12-11, finding 1), against what a version folder should inherit.
+SHUT = "O:BAD:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+INHERITED = "O:BAD:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;0x1200a9;;;BU)(A;OICIID;0x1200a9;;;AC)"
+
+
+def test_a_folder_only_administrators_can_open_is_shut():
+    assert A.shut_to_users(SHUT)
+    assert not A.shut_to_users(INHERITED)
+    assert not A.shut_to_users(PROGRAM_FILES)  # (protected, but users and app packages read)
+    assert not A.shut_to_users("O:BAD:(A;OICI;FA;;;BA)")  # (not protected: whatever its parent gives)
+    assert not A.shut_to_users("O:BAD:P(A;;FA;;;BA)(A;;GR;;;AC)")
+    assert A.shut_to_users("O:BAD:P(A;;FA;;;BA)(A;OICIIO;GR;;;BU)")  # (only for what is made inside)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows permissions")
+def test_a_folder_made_by_mkdtemp_is_opened_again(tmp_path):
+    import tempfile
+
+    shut = Path(tempfile.mkdtemp(dir=tmp_path))
+    (shut / "inside").mkdir()
+    (shut / "inside" / "PlanetPDF.exe").write_bytes(b"x")
+    if not A.shut_to_users(A.sddl_of(shut)):
+        pytest.skip("this Python's mkdtemp doesn't protect its folder")
+    assert A.open_to_users(shut) is True
+    assert not A.shut_to_users(A.sddl_of(shut))
+    assert not A.shut_to_users(A.sddl_of(shut / "inside" / "PlanetPDF.exe"))
+    assert A.open_to_users(shut) is None  # (nothing to do the second time)
+
+
+def test_whether_the_protected_reader_can_read_its_own_program():
+    """Review 2026-12-11, finding 2: from a folder app packages can't read, the locked reader failed
+    after 30 seconds with an error box."""
+    assert A.app_packages_can_read(PROGRAM_FILES) and A.app_packages_can_read(INHERITED)
+    assert not A.app_packages_can_read(SHUT)
+    assert not A.app_packages_can_read("O:S-1-5-21-1-2-3-1001D:P(A;OICI;FA;;;S-1-5-21-1-2-3-1001)(A;OICI;FA;;;WD)")
+    assert A.app_packages_can_read("O:BAD:(A;;0x1200a9;;;S-1-15-2-11-22-33-44-55-66-77)")
+
+
+def test_folders_above_count_only_for_renaming_and_removing():
+    """Review 2026-12-11, finding 5: a user renamed an open folder above PlanetPDF's."""
+    root = ("O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464D:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"
+            "(A;OICI;0x1200a9;;;BU)(A;CI;LC;;;AU)(A;OICIIO;SDGXGWGR;;;AU)")
+    assert A.others_who_can_change(root, A.MOVE_CHILDREN) == [] == A.others_who_can_change(root, A.MOVE)
+    apps = "O:BAD:AI(A;ID;FA;;;BA)(A;ID;FA;;;SY)(A;ID;0x1301bf;;;AU)(A;ID;0x1200a9;;;BU)"
+    assert A.others_who_can_change(apps, A.MOVE) == ["AU"]
+    assert A.others_who_can_change("O:BAD:(A;;FA;;;BA)(A;;DT;;;BU)", A.MOVE_CHILDREN) == ["BU"]
+    assert A.others_who_can_change("O:S-1-5-21-1-2-3-1001D:(A;;FA;;;S-1-5-21-1-2-3-1001)", A.MOVE) == [
+        "owner S-1-5-21-1-2-3-1001"]  # (named once)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows permissions")
+def test_nothing_is_open_above_program_files_but_a_users_own_folder_is(tmp_path):
+    assert A.open_above(Path(os.environ["ProgramFiles"]) / "PlanetPDF-not-installed") == []
+    assert any("can be renamed or removed" in line for line in A.open_above(tmp_path / "PlanetPDF"))

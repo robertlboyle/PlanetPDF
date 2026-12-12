@@ -169,8 +169,9 @@ class UpdateManager(QObject):
         if not self.can_install:
             return False
         stale = U.stale_root_files(self.root)
+        printing_off = U.print_service_stopped()  # (review 2026-12-11: an update cut off part way)
         version = str(self.current)
-        if not stale or self.settings.install_parts_noticed == version:
+        if not (stale or printing_off) or self.settings.install_parts_noticed == version:
             return False
         self.settings.install_parts_noticed = version
         self.window.save_settings_now()
@@ -184,20 +185,25 @@ class UpdateManager(QObject):
         what = " and ".join(part for part, there in (("the PlanetPDF printer's service", printer),
                                                      ("the program that starts PlanetPDF", launcher)) if there)
         verb, them = ("are", "them") if printer and launcher else ("is", "it")
-        box = QMessageBox(QMessageBox.Icon.Information, "PlanetPDF Update",
-                          f"PlanetPDF {version} is installed, but {what} on this computer {verb} still from an "
-                          "older version.", parent=self.window)
+        if stale:
+            said = f"PlanetPDF {version} is installed, but {what} on this computer {verb} still from an older version."
+        else:
+            said, them = "The PlanetPDF printer isn't working on this computer: its service isn't running.", "it"
+        off = " Until then, printing to the PlanetPDF printer doesn't work." if printing_off and stale else ""
+        box = QMessageBox(QMessageBox.Icon.Information, "PlanetPDF Update", said + off, parent=self.window)
         if not self.user_can_install:
-            box.setInformativeText(f"An administrator can bring {them} up to date by running PlanetPDF's "
-                                   f"installer for version {version} on this computer. Ask whoever looks after "
-                                   "it. PlanetPDF itself works as usual.")
+            fix = (f"An administrator can bring {them} up to date by running PlanetPDF's installer for version "
+                   f"{version} on this computer." if stale else
+                   "An administrator can start it again by opening PlanetPDF, or by running PlanetPDF's installer.")
+            box.setInformativeText(f"{fix} Ask whoever looks after it. PlanetPDF itself works as usual.")
             box.addButton(QMessageBox.StandardButton.Ok)
             self.show_box(box)
             return True
         box.setIcon(QMessageBox.Icon.Question)
-        box.setInformativeText(f"Bring {them} up to date now? Windows asks for an administrator's OK. "
-                               "(Later: run PlanetPDF's installer for this version.)")
-        now = box.addButton("Update Now", QMessageBox.ButtonRole.AcceptRole)
+        box.setInformativeText((f"Bring {them} up to date now?" if stale else "Start it again now?") +
+                               " Windows asks for an administrator's OK. (Later: run PlanetPDF's installer for "
+                               "this version.)")
+        now = box.addButton("Update Now" if stale else "Start Now", QMessageBox.ButtonRole.AcceptRole)
         later = box.addButton("Not Now", QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(now)
         box.setEscapeButton(later)  # (closing the question changes nothing)
@@ -221,9 +227,11 @@ class UpdateManager(QObject):
                                 "canceled." if canceled else f"Windows couldn't start it as administrator ({exc}).")
             return False
         left = U.stale_root_files(self.root)
+        if not left and U.print_service_stopped():
+            left = ["the PlanetPDF Print Service (not running)"]
         window.show_message("PlanetPDF Update", "PlanetPDF's install is up to date now." if not left else
                             "It couldn't be finished. Run PlanetPDF's installer for this version instead "
-                            f"(still older: {', '.join(left)}).")
+                            f"(not done: {', '.join(left)}).")
         return not left
 
     def run_as_administrator(self, command: list[str]) -> int:

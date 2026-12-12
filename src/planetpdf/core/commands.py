@@ -16,6 +16,7 @@ typed as in the program ("1-3, 7, 10-"), counted from 1. Long work reports
 
 from __future__ import annotations
 
+import contextvars
 import json
 import re
 from dataclasses import asdict, dataclass, field
@@ -85,12 +86,20 @@ class Context:
     approve_signing: Callable[[str], bool] | None = None
     profile_root: Path | None = None  # the user's PlanetPDF profile (trusted certificates)
     trust_system_roots: bool = True
+    # read inputs in a reader that couldn't be locked (the command line's --unprotected; never the API,
+    # and never when an administrator's policy turns off opening files without protection)
+    allow_unprotected: bool = False
+    # a Digital ID file for opening certificate-encrypted inputs (the command line's --decrypt-with);
+    # without one, the certificates in Windows' store or the Mac Keychain are tried
+    decrypt_with: Path | None = None
+    decrypt_password: str = ""
 
     def tick(self, done: int, total: int, stage: str = "") -> bool:
         return report(self.progress, done, total, stage)
 
 
 COMMANDS: dict[str, Command] = {}
+_RUNNING: contextvars.ContextVar = contextvars.ContextVar("planetpdf_command_context", default=None)
 
 # parameters many commands share
 FILE = Param("file", "file", "The PDF file", required=True, positional=True)
@@ -171,16 +180,25 @@ def run(name: str, raw: dict | None = None, context: Context | None = None) -> d
     if cmd is None:
         raise CommandError(f"There's no command {name!r}.")
     args, context = prepare(cmd, raw or {}), context or Context()
-    _check_inputs(cmd, args, context)
-    return cmd.run(args, context)
+    from planetpdf.core import checked_open as CO
+
+    token = _RUNNING.set(context)
+    try:
+        with CO.scope():  # (every read of an input during the command gets the bytes that were checked)
+            _check_inputs(cmd, args, context)
+            return cmd.run(args, context)
+    finally:
+        _RUNNING.reset(token)
 
 
 def _check_inputs(cmd: Command, args: dict, context: Context) -> None:
     """Every input document is read in the sandboxed reader before the command reads it
-    (docs/SANDBOX-PLAN.md, Phase 1). The command line and the API never open a suspicious file:
-    there's no one to ask."""
+    (docs/SANDBOX-PLAN.md, Phase 1), and the command then reads the bytes that were checked
+    (``checked_open.scope``), never the file again. What a file is comes from its content, not its
+    name (review 2026-12-11, finding 4: a PDF named ".dat" wasn't checked). The command line and the
+    API never open a suspicious file: there's no one to ask. A reader that couldn't be locked is
+    refused too, unless ``context.allow_unprotected`` (finding 2)."""
     from planetpdf.core import checked_open as CO
-    from planetpdf.reader import FILETYPES
 
     for p in cmd.params:
         if p.kind not in ("file", "files"):
@@ -190,14 +208,20 @@ def _check_inputs(cmd: Command, args: dict, context: Context) -> None:
             if path is None or not Path(path).is_file():
                 continue
             path = Path(path)
-            if path.suffix.lower().lstrip(".") not in FILETYPES:  # (Digital IDs, Office files, lists…)
+            data = path.read_bytes()
+            kind = CO.filetype_of(path, data[:1024])
+            if kind is None:  # (Digital IDs, Office files, lists…: not read as documents)
                 continue
             password = args.get("password") if p.name == "file" else args.get(f"{p.name}_password")
             try:
-                CO.check(path.read_bytes(), path.name, password or None, CO.filetype_for(path), context.progress)
+                CO.check(data, path.name, password or None, kind, context.progress, path=path,
+                         unprotected_ok=context.allow_unprotected)
             except CO.SuspiciousFile as error:
                 raise PdfError(CO.suspicious_text(error) + "\n\nPlanetPDF never opens such files from the command "
                                "line or the API.") from None
+            except CO.UnprotectedReader as error:
+                raise PdfError(CO.unprotected_text(error) + "\n\nNothing was read. To read it anyway in a reader "
+                               "that isn't locked, add --unprotected (only for files you trust).") from None
             except CO.CheckCanceled:
                 raise PdfError("Canceled.") from None
 
@@ -206,10 +230,56 @@ def _check_inputs(cmd: Command, args: dict, context: Context) -> None:
 
 
 def _open(args: dict) -> PdfSession:
+    from planetpdf.core.document import NotAPdf
+
     path = args["file"]
     if not path.is_file():
         raise PdfError(f"There's no file {path}.")
-    return PdfSession.open(path, args.get("password") or None)
+    try:
+        return PdfSession.open(path, args.get("password") or None)
+    except NotAPdf:
+        from planetpdf.core import checked_open as CO
+        from planetpdf.core.cert_encryption import PUBSEC
+
+        data = CO.read_path(path)
+        if PUBSEC not in data:
+            raise
+        return _open_certificate_encrypted(path, data)
+
+
+def _open_certificate_encrypted(path: Path, data: bytes) -> PdfSession:
+    """A certificate-encrypted input, which MuPDF can't read: decrypted with ``--decrypt-with`` (a
+    Digital ID file), else with a certificate in Windows' store or the Mac Keychain; the decrypted
+    file is read in the protected reader before PlanetPDF reads it, as in the window (review
+    2026-12-11: the command line couldn't read such files at all)."""
+    from planetpdf.core import checked_open as CO
+
+    context = _RUNNING.get() or Context()
+
+    def check(plain: bytes) -> None:
+        try:
+            CO.check(plain, path.name, unprotected_ok=context.allow_unprotected)
+        except CO.SuspiciousFile as error:
+            raise PdfError(CO.suspicious_text(error) + "\n\nPlanetPDF never opens such files from the command "
+                           "line or the API.") from None
+        except CO.UnprotectedReader as error:
+            raise PdfError(CO.unprotected_text(error) + "\n\nNothing was read. Add --unprotected to read it anyway.") \
+                from None
+
+    try:
+        if context.decrypt_with is not None:
+            return PdfSession.open_certificate_encrypted(path, Path(context.decrypt_with), context.decrypt_password,
+                                                         before_open=check, data=data)
+        return PdfSession.open_certificate_encrypted(path, before_open=check, data=data)
+    except PdfError as exc:
+        if context.decrypt_with is not None:
+            raise
+        raise PdfError(f"{path.name} is encrypted for certain people's certificates, and none in this computer's "
+                       f"certificate store opens it ({exc}). Give your Digital ID file with --decrypt-with "
+                       "(and --decrypt-password).") from None
+    except (OSError, ValueError) as exc:
+        raise PdfError(f"{path.name} is encrypted for certain people's certificates and couldn't be opened: {exc}") \
+            from None
 
 
 def _pages(args: dict, count: int, key: str = "pages") -> list[int]:
@@ -708,22 +778,35 @@ def _blank(args, ctx):
          Param("files", "files", "The files", required=True, positional=True), OUT,
          Param("image_page", "choice", "Pages for pictures: image (its size), letter, or a4", default="image",
                choices=("image", "letter", "a4")),
+         Param("files_password", "secret", "The password of the inputs that need one to open (the combined PDF "
+               "then needs it too, unless --no-protect)"),
          Param("no_protect", "flag", "Write the combined PDF without the limits of a protected input (by default "
                "they are kept, under a new permissions password)"), OVERWRITE)
 def _combine(args, ctx):
+    from dataclasses import replace
+
     from planetpdf.core import combine
 
     target = _target(args)
     result: dict = {}
     protection = None
+    password = args.get("files_password") or ""
+    protected = combine.protected_inputs(args["files"])
     # (security review 2026-12-07, finding 7: a permissions-only input's limits were dropped unsaid)
-    if combine.protected_inputs(args["files"]) and not args.get("no_protect"):
+    if protected and not args.get("no_protect"):
         protection = combine.kept_limits(args["files"])
         if protection is not None:
             result["note"] = ("A protected input's limits on what may be done are kept, under a new permissions "
                               "password that nobody knows. To choose one, run protect on the new file, or use "
                               "--no-protect.")
-    count = combine.combine_files(args["files"], target, combine.CombineOptions(image_page=args["image_page"]),
+        if password and any(needs for _path, _bits, needs in protected):
+            # (an input needs a password to open: so does the combined file; review 2026-12-11)
+            from planetpdf.core.document import Protection
+
+            protection = replace(protection or Protection(), open_password=password)
+    passwords = {Path(f).name: password for f in args["files"]} if password else None
+    count = combine.combine_files(args["files"], target,
+                                  combine.CombineOptions(image_page=args["image_page"], passwords=passwords),
                                   ctx.progress, protection)
     return {"output": str(target), "pages": count, "protected": protection is not None, **result}
 
@@ -1209,7 +1292,9 @@ NO_ENCRYPTION_NOTE = ("PDF/A, PDF/X, and PDF/E files can't be encrypted, so the 
 
 
 @command("save-as-standard", "Save as PDF/A, PDF/X, or PDF/E (through Ghostscript)", WRITE, "Standards",
-         FILE, OUT, PASSWORD, STANDARD, OVERWRITE)
+         FILE, OUT, PASSWORD, STANDARD,
+         Param("no_protect", "flag", "Allowed for a protected input: the new file can't keep its password or "
+               "limits (PDF/A, PDF/X, and PDF/E files can't be encrypted)"), OVERWRITE)
 def _standard(args, ctx):
     import pymupdf
 
@@ -1218,6 +1303,9 @@ def _standard(args, ctx):
     session = _open(args)
     try:
         protected = session.is_protected
+        if protected and not args.get("no_protect"):
+            # (review 2026-12-11, finding 9: the note came after the file was written; the window asks first)
+            raise CommandError(NO_ENCRYPTION_NOTE + " Nothing was written. Add --no-protect to make it all the same.")
         doc = pymupdf.open(stream=session.doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_NONE), filetype="pdf")
         target = _target(args)
     finally:

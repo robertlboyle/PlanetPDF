@@ -1266,10 +1266,25 @@ class MainWindow(QMainWindow):
         path = Path(path)
         if self._open_elsewhere(path):
             return False
-        from planetpdf.core.cert_encryption import is_certificate_encrypted
+        from planetpdf.core.cert_encryption import PUBSEC
 
-        if is_certificate_encrypted(Path(path)):
-            session = self.open_certificate_encrypted(Path(path))
+        try:
+            data = path.read_bytes()  # (once: everything below uses these bytes, never the file again)
+        except OSError as exc:
+            QMessageBox.critical(self, "Can't Open File", f"{path.name} could not be read:\n\n{exc}")
+            return False
+        checked = None
+        if PUBSEC in data:
+            # (certificate-encrypted only when the reader, which parses the file, can't open it for that
+            # reason: the name anywhere in the file, in a comment, isn't enough; review 2026-12-11)
+            checked = self.check_untrusted(data, path.name, "Open")
+            if checked is None:
+                return False
+        from planetpdf.core import checked_open as CO
+
+        if checked is not None and ("encryption handler" in checked.unreadable or not CO.ENABLED):
+            # (with the check switched off, only in tests, the name in the file is all there is)
+            session = self.open_certificate_encrypted(path, data)
             if session is None:
                 return False
             self._add_document(session, index)
@@ -1281,18 +1296,14 @@ class MainWindow(QMainWindow):
                     "keep it encrypted for you. To add the other people back, use Protection ▸ Encrypt with "
                     "Certificate before saving.")
             return True
-        try:
-            data = path.read_bytes()
-        except OSError as exc:
-            QMessageBox.critical(self, "Can't Open File", f"{path.name} could not be read:\n\n{exc}")
-            return False
-        checked = self.check_untrusted(data, path.name, "Open")  # (the sandboxed reader first: Phase 1)
+        if checked is None:
+            checked = self.check_untrusted(data, path.name, "Open")  # (the sandboxed reader first: Phase 1)
         if checked is None:
             return False
         password: str | None = checked.password
         while True:
             try:
-                session = PdfSession.open(path, password)
+                session = PdfSession.open(path, password, data=data)  # (the bytes checked)
                 break
             except (PasswordRequired, WrongPassword) as exc:
                 prompt = f"{exc}\n\nEnter the password for {path.name}:"
@@ -1339,24 +1350,39 @@ class MainWindow(QMainWindow):
                 "Switch to that window to work on it: two copies of one file could lose changes.")
         return True
 
+    _unprotected_allowed = False  # (asked once a run: the reader can't be locked on this computer)
+
     def check_untrusted(self, data: bytes, name: str, title: str, password: str | None = None,
-                        filetype: str = "pdf"):
+                        filetype: str = "pdf", path: Path | None = None):
         """Read ``data`` in the sandboxed reader before PlanetPDF reads it (docs/SANDBOX-PLAN.md,
         Phase 1), with counted progress and Cancel, asking for its password when it has one. Returns
         the check (``.password`` = the one that opened it), or None: don't read the file (canceled,
-        or suspicious and not opened anyway)."""
+        or suspicious and not opened anyway). ``path``: the file ``data`` came from; what PlanetPDF
+        reads for it afterwards is ``data`` (``checked_open.remember``), never the file again. A
+        reader that couldn't be locked counts as a failure: the user is asked once a run (review
+        2026-12-11, finding 2)."""
         from planetpdf.core import checked_open as CO
         from planetpdf.core import sandbox
 
+        if path is not None:
+            CO.remember(path, data)
         if not CO.ENABLED:  # (the tests that aren't about the check: no reader, no dialog)
             return CO.Checked(password=password)
         while True:
             try:
+                allowed = MainWindow._unprotected_allowed
                 result = run_in_background(
                     self, title, f"Checking “{name}” safely",
-                    lambda progress: CO.check(data, name, password, filetype, progress))
+                    lambda progress: CO.check(data, name, password, filetype, progress, unprotected_ok=allowed))
             except (TaskCanceled, CO.CheckCanceled):
                 return None
+            except CO.UnprotectedReader as error:
+                if not self.open_suspicious_anyway(CO.unprotected_text(error), suspicious=False):
+                    return None
+                MainWindow._unprotected_allowed = True
+                self.statusBar().showMessage("Files are read without the protected reader's lock in this run of "
+                                             "PlanetPDF.", 15000)
+                continue
             except CO.SuspiciousFile as error:
                 if not self.open_suspicious_anyway(CO.suspicious_text(error)):
                     return None
@@ -1375,6 +1401,30 @@ class MainWindow(QMainWindow):
                 continue
             result.password = password
             return result
+
+    def check_files(self, files, title: str) -> list[Path] | None:
+        """Each file PlanetPDF will read as a document (a PDF, a picture, XPS, EPUB…, decided by its
+        content, not its name) checked in the sandboxed reader first, and its checked bytes kept for
+        the reads that follow (inside ``checked_open.scope``). Returns the files to go on with (those
+        the user didn't refuse), or None when the check was canceled. Office and other files that
+        aren't read as documents pass as they are (review 2026-12-11, finding 4: the window's Create
+        tools read their files without the check)."""
+        from planetpdf.core import checked_open as CO
+
+        kept = []
+        for path in (Path(f) for f in files):
+            try:
+                data = path.read_bytes()
+            except OSError:
+                kept.append(path)  # (the tool says it couldn't be read)
+                continue
+            kind = CO.filetype_of(path, data[:1024])
+            if kind is None:
+                kept.append(path)
+                continue
+            if self.check_untrusted(data, path.name, title, filetype=kind, path=path) is not None:
+                kept.append(path)
+        return kept
 
     def open_suspicious_anyway(self, text: str, suspicious: bool = True) -> bool:
         """Ask the user, saying the file is suspicious; a setting can turn this off, and an administrator
@@ -1406,7 +1456,7 @@ class MainWindow(QMainWindow):
                 raise NotOpened(path.name)
         return check
 
-    def open_certificate_encrypted(self, path: Path) -> PdfSession | None:
+    def open_certificate_encrypted(self, path: Path, data: bytes | None = None) -> PdfSession | None:
         """Windows: first with the certificates in your Windows certificate store (their keys
         stay there; Windows asks for a PIN itself). Otherwise, or when none of them fits,
         ask for the Digital ID file until the file opens (or the user gives up)."""
@@ -1420,7 +1470,7 @@ class MainWindow(QMainWindow):
             from planetpdf.core.cert_encryption import NoWindowsCertificate
 
             try:
-                return PdfSession.open_certificate_encrypted(path, before_open=self._check_decrypted(path))
+                return PdfSession.open_certificate_encrypted(path, before_open=self._check_decrypted(path), data=data)
             except checked_open.NotOpened:
                 return None
             except NoWindowsCertificate:
@@ -1435,7 +1485,7 @@ class MainWindow(QMainWindow):
             dialog.password.clear()
             try:
                 session = PdfSession.open_certificate_encrypted(path, Path(pfx), password,
-                                                                before_open=self._check_decrypted(path))
+                                                                before_open=self._check_decrypted(path), data=data)
             except checked_open.NotOpened:
                 return None
             except (PdfError, OSError, ValueError) as exc:
@@ -1770,11 +1820,22 @@ class MainWindow(QMainWindow):
                 "This document has unapplied redaction marks. Review them in the Redaction panel.", 10000
             )
         elif session is not None and session.has_digital_signatures:
-            self.statusBar().showMessage(
-                "This document is digitally signed. Edits are saved after the signed version, which stays in the "
-                "file as it was.",
-                10000,
-            )
+            from planetpdf.core.signing.digital import Verdict
+
+            covering = (Verdict.VALID, Verdict.VALID_UNTRUSTED, Verdict.UNKNOWN)
+            statuses = doc.signature_statuses or []
+            if statuses and not any(s.verdict in covering for s in statuses):
+                # (a signed file encrypted again as a new file, say: its signatures don't cover what is
+                # shown; the panel says "invalid", the status bar mustn't say "signed"; review 2026-12-11)
+                self.statusBar().showMessage(
+                    "This document holds digital signatures, but none of them covers it as it is now (see the "
+                    "Signatures panel).", 10000)
+            else:
+                self.statusBar().showMessage(
+                    "This document is digitally signed. Edits are saved after the signed version, which stays in "
+                    "the file as it was.",
+                    10000,
+                )
 
     def is_dirty(self) -> bool:
         # All UI edits go through the undo stack (see ui/commands.py), so its clean
@@ -2399,10 +2460,11 @@ class MainWindow(QMainWindow):
         from planetpdf.core.zone_mark import carry_mark
 
         # (the PDF's own "came from the internet" mark goes with it, so the system warns before the
-        # file is opened, as for the PDF; security review 2026-11-27)
-        marked = carry_mark(self.session.path if self.session is not None else None, Path(path))
+        # file is opened, as for the PDF; security review 2026-11-27; and the internet's when the PDF
+        # has none: review 2026-12-11, finding 12)
+        marked = carry_mark(self.session.path if self.session is not None else None, Path(path), always=True)
         self.statusBar().showMessage(f"Saved {Path(path).name}" + (
-            ", marked as from the internet, like the PDF it came from." if marked else "."), 8000)
+            ", marked as from the internet, so Windows and Office are careful with it." if marked else "."), 8000)
         return Path(path)
 
     # --- Organize ▸ Replace, ▸ More ▸ Page Labels ------------------------------------------
@@ -2774,7 +2836,14 @@ class MainWindow(QMainWindow):
     def combine_files(self, files: list[Path], target: Path, options) -> bool:
         """Combine into ``target`` (asking for passwords as needed) and open the result. When any of
         the files is protected, asks whether to protect the combined PDF too, as for other new files
-        made from protected ones (security review 2026-11-27: it was written unprotected unasked)."""
+        made from protected ones (security review 2026-11-27: it was written unprotected unasked).
+        Every read of the files is of the bytes the sandboxed reader checked (``checked_open.scope``)."""
+        from planetpdf.core import checked_open as CO
+
+        with CO.scope():
+            return self._combine_checked(files, target, options)
+
+    def _combine_checked(self, files: list[Path], target: Path, options) -> bool:
         options.passwords = dict(options.passwords or {})
         from planetpdf.core.checked_open import filetype_for
 
@@ -2784,7 +2853,8 @@ class MainWindow(QMainWindow):
             except OSError as exc:
                 QMessageBox.critical(self, "Combine Files", f"{Path(path).name} could not be read:\n\n{exc}")
                 return False
-            checked = self.check_untrusted(data, Path(path).name, "Combine Files", filetype=filetype_for(path))
+            checked = self.check_untrusted(data, Path(path).name, "Combine Files", filetype=filetype_for(path, data[:1024]),
+                                           path=Path(path))
             if checked is None:
                 return False
             if checked.password:
@@ -4038,8 +4108,13 @@ class MainWindow(QMainWindow):
                 return False
             path = Path(name)
         self.remember_source_folder(Path(path))
+        from planetpdf.core import checked_open as CO
+
         try:
-            data = self._office_pdf(Path(path)) if self._is_office(Path(path)) else pdf_from_file(path)
+            with CO.scope():  # (the file as the sandboxed reader checked it: review 2026-12-11, finding 4)
+                if not self._is_office(Path(path)) and not self.check_files([path], "Create PDF"):
+                    return False
+                data = self._office_pdf(Path(path)) if self._is_office(Path(path)) else pdf_from_file(path)
         except TaskCanceled:
             return False
         except PdfError as exc:

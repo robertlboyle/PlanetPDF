@@ -24,6 +24,9 @@ planetpdf sign contract.pdf --id <thumbprint from signing-ids> --out contract_si
   the source: `python -m planetpdf <command> …`.
 - **Output:** a readable summary, or the result as JSON with `--json`. Progress ("Reading page 3
   of 10") goes to stderr; `--quiet` turns it off.
+- Every input is read in the protected reader first, and the command works on exactly those bytes.
+  If the reader can't be locked, the command stops; `--unprotected` reads anyway (refused when the
+  administrator's policy sets `offer_unprotected_open` to false). The API never reads unprotected.
 - **Exit codes:** 0 done · 1 it failed (the message says why) · 2 the command was used wrongly ·
   3 signing wasn't approved · 4 done, but a check failed (redaction verification, compliance, a
   signature that is invalid or was changed after signing) ·

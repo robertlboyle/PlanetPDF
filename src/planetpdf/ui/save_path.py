@@ -37,6 +37,11 @@ RUNNABLE_SUFFIXES = frozenset({
     ".dmg", ".deb", ".rpm", ".appimage", ".run", ".desktop", ".settingcontent-ms", ".library-ms", ".search-ms",
     ".chm", ".iso", ".img", ".vhd", ".vhdx", ".xll", ".gadget", ".diagcab", ".docm", ".xlsm", ".pptm", ".dotm",
     ".xltm", ".potm", ".ppsm", ".sldm", ".xlam", ".ppam",
+    # Office files that can hold macros or reach other programs without saying so in their name: the
+    # older binary formats, the binary workbook, SYLK (DDE), and web and data queries (review 2026-12-11,
+    # finding 12: these were saved out of a PDF with no warning)
+    ".xlsb", ".xls", ".xlt", ".xla", ".xlw", ".doc", ".dot", ".wbk", ".ppt", ".pot", ".pps", ".ppa", ".slk",
+    ".iqy", ".dqy", ".rqy", ".oqy", ".odc",
 })
 
 

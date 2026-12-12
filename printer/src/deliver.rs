@@ -53,10 +53,9 @@ pub struct Session {
 /// signed in = nobody's. ``others``: the SIDs of the accounts this computer knows by that name
 /// (its own and the domain's, ``accounts_named``). Security review 2026-11-27, finding 11: with
 /// only one of them signed in, a printout by the other went to it. So when ``strict``, a name
-/// another account carries is never enough, signed in or not. That is rare enough on a
-/// domain-joined computer that it holds only where another domain
-/// could hold the same name (the forest's other domains, trusts: ``other_domains``), or where an
-/// administrator turns it on (``STRICT_NAMES``); otherwise the one signed-in account gets it.
+/// another account carries is never enough, signed in or not: held, as it is by default whenever
+/// there is such a duplicate (every domain PC has local accounts; review 2026-12-11). An
+/// administrator can have the one signed-in account get it instead (``STRICT_NAMES`` = 0).
 pub fn pick_session(sessions: &[Session], user: &str, sid: &str, others: &[String], strict: bool)
                     -> Result<u32, Failure> {
     let best = |list: &[&Session]| list.iter().find(|s| s.active).or(list.first()).map(|s| s.id);
@@ -121,8 +120,8 @@ pub fn deliver(job: &Job, spooled: &Path) -> Result<PathBuf, Failure> {
     let session = pick_session(&sessions(), &job.user, &job.sid, &others, strict)?;
     if others.len() > 1 && !strict {
         crate::log::log(&format!("job {}: two accounts are named {} on this computer and Windows gave only the \
-                                  name; given to the one signed in (no other domain trusted here; an administrator \
-                                  can hold these: {}=1)", job.id, job.user, crate::registry::STRICT_NAMES));
+                                  name; given to the one signed in, as an administrator chose ({}=0)", job.id,
+                                 job.user, crate::registry::STRICT_NAMES));
     }
     let failed = Failure::Failed;
     let token = user_token(session)
@@ -208,49 +207,11 @@ fn accounts_named(user: &str) -> Vec<String> {
     found
 }
 
-/// Whether a name another account carries is never enough (``pick_session``): an administrator
-/// said so (``STRICT_NAMES`` = 1; 0 = never, whatever the trusts), or this computer's domain sees
-/// other domains, so an account of that name may live in one of them.
+/// Whether a name another account carries is never enough (``pick_session``): always, unless an
+/// administrator set ``STRICT_NAMES`` to 0 (review 2026-12-11: hold them whenever there is a
+/// duplicate; before, only where other domains were trusted).
 fn strict_names() -> bool {
-    match crate::registry::read_dword(crate::registry::STRICT_NAMES) {
-        Some(0) => false,
-        Some(_) => true,
-        None => match other_domains() {
-            Ok(count) => count > 0,
-            Err(e) => {
-                crate::log::log(&format!("the domain's trusts couldn't be read ({e}); treated as trusted"));
-                true  // (can't tell: the safe answer)
-            }
-        },
-    }
-}
-
-/// How many domains besides this computer's own it sees: the other domains of its forest and the
-/// domains trusted directly either way. 0 when it isn't in an Active Directory domain.
-fn other_domains() -> Result<usize, String> {
-    if dns_domain().is_none() {
-        return Ok(0);
-    }
-    let mut domains: *mut ffi::DS_DOMAIN_TRUSTSW = std::ptr::null_mut();
-    let mut count = 0u32;
-    let flags = ffi::DS_DOMAIN_IN_FOREST | ffi::DS_DOMAIN_DIRECT_OUTBOUND | ffi::DS_DOMAIN_DIRECT_INBOUND;
-    // SAFETY: Windows fills in an array of `count` entries that we free with NetApiBufferFree.
-    unsafe {
-        let status = ffi::DsEnumerateDomainTrustsW(std::ptr::null_mut(), flags, &mut domains, &mut count);
-        if status != 0 {
-            return Err(format!("error {status}"));
-        }
-        let others = if domains.is_null() {
-            0
-        } else {
-            std::slice::from_raw_parts(domains, count as usize).iter()
-                .filter(|d| d.Flags & ffi::DS_DOMAIN_PRIMARY == 0).count()
-        };
-        if !domains.is_null() {
-            ffi::NetApiBufferFree(domains as *mut c_void);
-        }
-        Ok(others)
-    }
+    crate::registry::read_dword(crate::registry::STRICT_NAMES) != Some(0)
 }
 
 fn account_sid(name: &str) -> Option<String> {

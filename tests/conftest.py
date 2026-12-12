@@ -26,7 +26,9 @@ def checked_open_on():
     _checked_open.ENABLED = True
     yield _checked_open
     _checked_open.ENABLED = False
+    _checked_open._want_spare = False
     _checked_open.shut_down()
+    _checked_open._checked.clear()
 
 
 def _lasting_test_folder() -> Path:
