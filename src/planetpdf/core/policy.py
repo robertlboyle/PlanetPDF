@@ -58,6 +58,7 @@ SETTINGS = {
     "company_name": "The company name on stamps",
     "print_folder": "The folder printouts from the PlanetPDF printer are saved in without asking (\"\" = ask)",
     "print_name_template": "The name printouts get, for example {document} {date}",
+    "printer_paused_notice": "Tell people when the PlanetPDF printer is paused (true / false)",
     "sanitize_disputed_layers": "Sanitize, content PlanetPDF shows but other viewers such as Adobe Acrobat hide by "
                                 "a layer rule: \"ask\" each time, \"remove\" it, or \"keep\" it",
     "office_online_data": "Workbooks that make Excel fetch data from the internet when they're turned into PDFs "

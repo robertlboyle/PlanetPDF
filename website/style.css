@@ -110,6 +110,8 @@ a.card:hover { border-color: var(--c, var(--blue)); }
 .facts { width: 100%; border-collapse: collapse; background: var(--surface); font-size: 17px; }
 .facts th, .facts td { text-align: left; padding: 10px 14px; border: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 .facts th { width: 30%; color: var(--ink-soft); font-weight: 600; }
+.facts .code { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
+.copy-btn { float: right; margin: 8px 0 0 10px; padding: 6px 14px; font: inherit; font-size: 15px; cursor: pointer; }
 .toolrows { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 40px; }
 .toolrow { position: relative; padding: 18px 0 18px 24px; border-top: 1px solid var(--line); }
 .toolrow::before { content: ""; position: absolute; left: 0; top: 20px; bottom: 20px; width: 5px; border-radius: 3px; background: var(--c); }

@@ -99,6 +99,21 @@ Free, with no warranty and no support: see the <a href="freeware.html">freeware 
       <tr><th>Mac</th><td><a href="downloads/PlanetPDF.dmg">PlanetPDF.dmg</a>, version {{planetpdf_mac_version}}:
         for Apple Silicon Macs with macOS 15 (Sequoia) or later, signed and notarized by Apple.</td></tr>
       <tr id="linux"><th>Linux</th><td>Version {{planetpdf_linux_version}}, for Ubuntu 24.04, Debian 13, Fedora 40, or newer.
+        <b>Install with one line:</b> paste this into a terminal (Ubuntu, Debian, Linux Mint, Fedora, and the like; PCs and
+        ARM64 alike). It picks the right package for your computer and asks for your password:
+        <button type="button" class="btn quiet copy-btn" data-copy="linux-install">Copy</button>
+        <div class="code" id="linux-install">if command -v apt &gt;/dev/null; then wget -qO /tmp/planetpdf.deb https://software.planet.net/downloads/planetpdf_$(dpkg --print-architecture).deb &amp;&amp; sudo apt update &amp;&amp; sudo apt install -y /tmp/planetpdf.deb; else sudo dnf install -y https://software.planet.net/downloads/planetpdf.$(uname -m).rpm; fi</div>
+        Or download a package yourself.
+        <script>
+        document.querySelectorAll(".copy-btn").forEach(function (b) {
+          b.addEventListener("click", function () {
+            var text = document.getElementById(b.dataset.copy).textContent.replace(/\s+/g, " ").trim();
+            navigator.clipboard.writeText(text).then(function () {
+              b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 2000);
+            }, function () { b.textContent = "Select the line and copy it"; });
+          });
+        });
+        </script>
         For PCs (x86-64): <a href="downloads/PlanetPDF-x86_64.AppImage">AppImage</a>,
         <a href="downloads/planetpdf_amd64.deb">.deb</a>, <a href="downloads/planetpdf.x86_64.rpm">.rpm</a>.
         For ARM64 computers (such as a Raspberry Pi 5): <a href="downloads/PlanetPDF-aarch64.AppImage">AppImage</a>,
@@ -144,7 +159,9 @@ PlanetPDF-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /COMPONENTS="main,printer,voic
     </ol>
     <h3>Installing on Linux</h3>
     <ol class="steps">
-      <li><strong>Pick the file for your computer</strong><span>The AppImage runs on any distribution without
+      <li><strong>Quickest: one line</strong><span>The <a href="#linux">one-line install</a> above downloads and
+        installs the .deb or .rpm for your computer; skip to Updates.</span></li>
+      <li><strong>Or pick the file for your computer</strong><span>The AppImage runs on any distribution without
         installing. The .deb is for Ubuntu, Debian, and Linux Mint; the .rpm for Fedora and openSUSE. Choose ARM64 on
         a Raspberry Pi or another ARM computer, otherwise the PC version.</span></li>
       <li><strong>AppImage: make it executable and start it</strong><span>In the file's Properties, allow it to run

@@ -416,6 +416,8 @@ static PRINTER_STATE: Mutex<Option<(bool, Result<(), String>)>> = Mutex::new(Non
 fn settle_printer(back: bool) {
     let Ok(mut last) = PRINTER_STATE.lock() else { return };
     if back && matches!(*last, Some((true, Ok(())))) {
+        drop(last);
+        note_outside_pause();
         return;
     }
     let result = if back { printer_back() } else { printer_away() };
@@ -433,7 +435,34 @@ fn settle_printer(back: bool) {
             }
         }
     }
+    let ready = back && result.is_ok();
     *last = Some((back, result));
+    drop(last);
+    if ready {
+        note_outside_pause();
+    }
+}
+
+/// Whether the printer was last seen paused while the service could receive printouts.
+static OUTSIDE_PAUSE: Mutex<Option<bool>> = Mutex::new(None);
+
+/// While the service can receive printouts, a pause it didn't make (an administrator, a script,
+/// Windows) is left as it is, but said in the log whenever it starts or ends: otherwise printing
+/// just stops with nothing anywhere saying why. PlanetPDF tells the user and offers to resume it.
+fn note_outside_pause() {
+    let Ok(Some(printer)) = open_printer() else { return };
+    let Ok(paused) = printer_paused(&printer) else { return };
+    let Ok(mut seen) = OUTSIDE_PAUSE.lock() else { return };
+    if *seen == Some(paused) {
+        return;
+    }
+    if paused {
+        log(&format!("the {PRINTER_NAME} printer is paused, not by the print service: printouts wait in the \
+                      queue until it is resumed (PlanetPDF offers to resume it)"));
+    } else if seen.is_some() {
+        log(&format!("the {PRINTER_NAME} printer was resumed"));
+    }
+    *seen = Some(paused);
 }
 
 // --- who connected ---------------------------------------------------------------------------------

@@ -40,6 +40,15 @@
   <li>Close and reopen the program you print from (a web browser remembers its printer list), then print again.</li>
 </ol>
 <p>If printouts keep failing, give IT the PlanetPDF printer's log (see <a href="#report">Reporting a problem</a>).</p>
+<h3 id="printer-paused">The PlanetPDF printer is paused</h3>
+<!-- index: PlanetPDF printer paused; resume the printer; printouts waiting in the queue; Pause Printing -->
+<p>While the PlanetPDF printer is paused, printouts sent to it wait in its queue and no PDF comes out. Its service pauses it for a moment on its own while it can't receive printouts (during an update, say) and resumes it afterwards. A pause made by anyone else (an administrator, a script, or Windows) stays until someone resumes it, so PlanetPDF says so in a yellow bar at the top of its window. The bar never stops you: PlanetPDF works as usual while it shows, and its <b>×</b> closes it until the printer is paused again.</p>
+<ul>
+  <li><b>Resume</b> is there only when you can finish it. If Windows lets you manage the printer, it is resumed at once. If you are an administrator on your own computer, Windows asks for your OK (Yes / No); <b>No</b> changes nothing, and you can try again.</li>
+  <li>Otherwise (a standard account, a terminal server, a Remote Desktop session, or a computer your organization runs), there's no button and no prompt: the bar says to ask whoever looks after the computer. In the print queue (<b>Settings ▸ Bluetooth &amp; devices ▸ Printers &amp; scanners ▸ PlanetPDF ▸ Open print queue</b>), an administrator unchecks <b>Printer ▸ Pause Printing</b>.</li>
+  <li><b>Don't Tell Me Again</b> turns the bar off; turn it back on in <a href="preferences.html#documents">Preferences ▸ Documents</a> (<b>Tell me when the PlanetPDF printer is paused</b>). IT can decide it for everyone with the policy setting <code>printer_paused_notice</code> (<a href="administrators.html#policy-settings">Settings a policy can set</a>).</li>
+</ul>
+<p>The printer's log says when it was found paused and when it was resumed.</p>
 
 <h2 id="wont-open">A file won't open</h2>
 <!-- index: can't open file; Can't Open File; password; Password Required; certificate encrypted; Digital ID; damaged PDF; corrupt PDF; XFA -->

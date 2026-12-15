@@ -88,6 +88,7 @@ class Settings:
     print_last_folder: str = ""
     print_open_ask: bool = True  # ask "Open it after it's saved?" before the Save dialog
     print_open_after: bool = True  # the answer, once remembered (Preferences ▸ Documents)
+    printer_paused_notice: bool = True  # Windows: say when the PlanetPDF printer is paused (not by its service)
     # scripting (2026-10-18): the local API for other programs and plugins; the plugins turned on
     api_enabled: bool = False  # (off until the user turns it on: security review 2026-11-25)
     api_off_by_default: bool = True  # (settings from before then: their "on" was the old default; see load_settings)

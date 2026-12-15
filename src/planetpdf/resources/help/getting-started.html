@@ -100,10 +100,14 @@ dialog. On a Mac, shortcuts shown with <b>Ctrl</b> in this manual use <b>⌘</b>
 instead.</p>
 
 <h3 id="install-linux">Installing on Linux</h3>
-<!-- index: Linux; AppImage; deb; rpm; Ubuntu; Debian; Fedora; ARM64; Raspberry Pi -->
+<!-- index: Linux; install command; AppImage; deb; rpm; Ubuntu; Debian; Fedora; ARM64; Raspberry Pi -->
 <p>The Linux version runs on Ubuntu 24.04, Debian 13, Fedora 40, or newer, on PCs (x86-64) and on
 ARM64 computers (such as a Raspberry Pi 5). It comes three ways; pick the one that fits your system
 (<b>aarch64</b> / <b>arm64</b> in the file name is for ARM64, <b>x86_64</b> / <b>amd64</b> for PCs):</p>
+<p><b>Quickest:</b> paste this one line into a terminal (Ubuntu, Debian, Linux Mint, Fedora, and the
+like). It downloads the .deb or .rpm for your computer and installs it, asking for your password:</p>
+<p><code>if command -v apt &gt;/dev/null; then wget -qO /tmp/planetpdf.deb https://software.planet.net/downloads/planetpdf_$(dpkg --print-architecture).deb &amp;&amp; sudo apt update &amp;&amp; sudo apt install -y /tmp/planetpdf.deb; else sudo dnf install -y https://software.planet.net/downloads/planetpdf.$(uname -m).rpm; fi</code></p>
+<p>Or install a file yourself:</p>
 <ul>
   <li><b>AppImage</b> (any distribution, nothing to install): make the file executable (in the file
   manager's Properties, or <code>chmod +x PlanetPDF-*.AppImage</code>), then double-click it.</li>

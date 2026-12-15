@@ -174,6 +174,10 @@ def main(argv: list[str] | None = None) -> int:
         from planetpdf.ui import printouts
 
         printouts.open_waiting(window)  # printouts that came while PlanetPDF wasn't running
+        if sys.platform == "win32":
+            from planetpdf.ui import printer_notice
+
+            printer_notice.attach(window)  # a bar when the PlanetPDF printer is paused (not by its service)
         if sys.platform == "darwin" and getattr(sys, "frozen", False):
             # "Open in PlanetPDF" in every print dialog's PDF menu (the Mac's PlanetPDF printer)
             try:

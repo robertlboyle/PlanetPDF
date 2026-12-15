@@ -298,6 +298,7 @@ class PreferencesDialog(QDialog):
         "remember_text": ("remember_text",), "remember_private_numbers": ("remember_private",),
         "offer_unprotected_open": ("offer_unprotected",),
         "print_folder": ("print_ask", "print_to_folder", "print_folder"), "print_name_template": ("print_name",),
+        "printer_paused_notice": ("printer_paused_notice",),
     }
     BY_ADMINISTRATOR = "Set by your administrator for everyone on this computer."
 
@@ -589,6 +590,12 @@ class PreferencesDialog(QDialog):
         self.print_open.setToolTip("After a printout is saved: open it in PlanetPDF? (Asking offers to remember "
                                    "the answer.)")
         form.addRow("After saving:", self.print_open)
+        self.printer_paused_notice = QCheckBox("Tell me when the PlanetPDF printer is paused", self)
+        self.printer_paused_notice.setChecked(s.printer_paused_notice)
+        self.printer_paused_notice.setToolTip("A bar at the top of the window says so, and offers to resume it when "
+                                              "you may.")
+        self.printer_paused_notice.setVisible(sys.platform == "win32")
+        box.addWidget(self.printer_paused_notice)
         return group
 
     def temporary_print_folder(self) -> str | None:
@@ -635,6 +642,7 @@ class PreferencesDialog(QDialog):
         s.print_open_ask = self.print_open.currentData() == "ask"
         if not s.print_open_ask:
             s.print_open_after = self.print_open.currentData() == "open"
+        s.printer_paused_notice = self.printer_paused_notice.isChecked()
         s.trust_windows_roots = self.trust_windows.isChecked()
         s.check_revocation = self.check_revocation.isChecked()
         s.check_updates_on_start = self.check_on_start.isChecked()

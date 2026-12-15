@@ -2,6 +2,24 @@
 <h1 id="top">What's New</h1>
 <p>The changes in each version of PlanetPDF, newest first. Help ▸ About PlanetPDF shows the same list.</p>
 
+<h2 id="v1-0-18">Version 1.0.18</h2>
+<!-- index: version 1.0.18; PlanetPDF printer paused; resume the printer -->
+<ul>
+  <li><b>PlanetPDF says when its printer is paused.</b> On Windows, a pause made by someone other than the
+    PlanetPDF printer's own service left printouts waiting in its queue with nothing saying why. Now a yellow
+    bar at the top of the window says so. It never stops you: PlanetPDF works as usual while it shows, and
+    its × closes it. <b>Resume</b> is offered only when you can finish it: at once if Windows lets you manage
+    the printer, or through Windows' Yes / No prompt for an administrator on a computer that isn't shared or
+    run by an organization (No changes nothing). Everyone else, including everyone on a terminal server, gets
+    no prompt, only whom to ask. Turn the bar off with <b>Don't Tell Me Again</b>, or in Preferences ▸
+    Documents; IT can decide it with the policy setting <code>printer_paused_notice</code>. See
+    <a href="troubleshooting.html#printer-paused">The PlanetPDF printer is paused</a>.</li>
+  <li><b>The PlanetPDF printer's log</b> says when its printer was found paused by something else, and when it
+    was resumed.</li>
+  <li><b>Linux:</b> the manual shows a one-line command that adds PlanetPDF's package repository and installs
+    it.</li>
+</ul>
+
 <h2 id="v1-0-17">Version 1.0.17</h2>
 <!-- index: version 1.0.17; security fixes; updates; protected reader; install folder; attachments; command line -->
 <ul>

@@ -43,7 +43,9 @@ REFRESH = "--refresh-install"  # (as administrator: the install folder's own pro
 # (as administrator, started by the installing step from the new version: the old version folders
 # once the old program has ended, which couldn't remove its own; review 2026-11-27)
 TIDY = "--remove-old-versions"
-FLAGS = (FINISH, APPLY, INSTALL, REFRESH, TIDY)
+# (as administrator: the PlanetPDF printer resumed, nothing else; takes no arguments)
+RESUME_PRINTER = "--resume-printer"
+FLAGS = (FINISH, APPLY, INSTALL, REFRESH, TIDY, RESUME_PRINTER)
 REFRESH_LOG = "refresh.log"
 RESULT_FILE = "result.json"
 LOG_FILE = "update.log"  # what the helper did, step by step, beside the downloaded update
@@ -163,6 +165,8 @@ def helper_main(argv: list[str]) -> int:
             return _refresh(argv[argv.index(REFRESH) + 1 :])
         if TIDY in argv:
             return _tidy(argv[argv.index(TIDY) + 1 :])
+        if RESUME_PRINTER in argv:
+            return _resume_printer()
         return _install_updates()
     except IndexError:
         return 2
@@ -252,6 +256,20 @@ def close_install_folder(root: Path, log_to: Path | None = None) -> str:
 
 def refresh_command(root: Path) -> list[str]:
     return self_command(REFRESH, str(root))
+
+
+def resume_printer_command() -> list[str]:
+    return self_command(RESUME_PRINTER)
+
+
+def _resume_printer() -> int:
+    """``--resume-printer``, as administrator: resumes the PlanetPDF printer (always that printer:
+    nothing on the command line picks one). 0 when Windows did it."""
+    if sys.platform != "win32" or not _is_admin():
+        return 1
+    from planetpdf.core import windows_printer as W
+
+    return 0 if W.resume() else 1
 
 
 def _refresh(args: list[str]) -> int:

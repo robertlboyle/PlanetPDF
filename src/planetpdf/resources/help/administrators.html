@@ -45,7 +45,7 @@
 <p>PlanetPDF reads the file each time it starts. People see the settings you set in Preferences, grayed, with the note that their administrator set them; a feature you turned off says so when someone chooses it. What a person had chosen themselves is kept and comes back if you take the policy away.</p>
 
 <h3 id="policy-settings">Settings a policy can set</h3>
-<!-- index: policy settings; check_updates_on_start; update_every_days; api_enabled; check_revocation; trust_windows_roots; timestamp_url; remember_text; remember_private_numbers; offer_unprotected_open; autosave_minutes; company_name; print_folder; print_name_template; sanitize_disputed_layers; office_online_data -->
+<!-- index: policy settings; check_updates_on_start; update_every_days; api_enabled; check_revocation; trust_windows_roots; timestamp_url; remember_text; remember_private_numbers; offer_unprotected_open; autosave_minutes; company_name; print_folder; print_name_template; printer_paused_notice; sanitize_disputed_layers; office_online_data -->
 <p>Under <code>"settings"</code>, give each name the value everyone gets. <code>true</code> and <code>false</code> are written without quotes; numbers too; text goes in quotes.</p>
 <table>
   <tr><th>Name</th><th>What it sets</th><th>Value</th></tr>
@@ -62,6 +62,7 @@
   <tr><td><code>company_name</code></td><td>The company name on stamps</td><td>Text in quotes</td></tr>
   <tr><td><code>print_folder</code></td><td>The folder printouts from the PlanetPDF printer are saved in without asking</td><td>A folder in quotes (write each <code>\</code> twice); "" = ask</td></tr>
   <tr><td><code>print_name_template</code></td><td>The name printouts get</td><td>For example "{document} {date}"</td></tr>
+  <tr><td><code>printer_paused_notice</code></td><td>Tell people when the PlanetPDF printer is paused (Windows); see <a href="troubleshooting.html#printer-paused">The PlanetPDF printer is paused</a></td><td><code>true</code> or <code>false</code></td></tr>
   <tr><td><code>sanitize_disputed_layers</code></td><td>What Sanitize does with content PlanetPDF shows but other viewers, such as Adobe Acrobat, hide by a layer rule</td><td>"ask" (each time), "remove", or "keep"</td></tr>
   <tr><td><code>office_online_data</code></td><td>Workbooks that make Excel fetch data from the internet when they’re turned into PDFs: stock prices, data types, WEBSERVICE, IMAGE (see <a href="create-export.html#online-data">Workbooks that fetch data from the internet</a>)</td><td>"auto" (refused on a terminal server or a computer joined to a domain or Microsoft Entra ID, asked about elsewhere), "ask", or "refuse"</td></tr>
 </table>

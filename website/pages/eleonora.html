@@ -198,6 +198,16 @@ underneath.</p>
     when they don't match. Write the same logic as text, the way you search: (from:boss AND subject:urgent) OR
     (to:sales AND NOT from:noreply). Test any header, custom ones included, a message's age, status, attachments,
     mailbox, or what the spam filter made of it. Classic Eudora's and Pandora's filters come in.</p></div>
+  <div class="toolrow" style="--c:var(--sky)"><h3>No classic mail left behind</h3>
+    <p>Messages classic Eudora moved or deleted stay in its mailbox files until they're compacted. Import from Classic
+    Eudora can bring those in too, into a folder of their own, leaving out any already in your library.</p></div>
+  <div class="toolrow" style="--c:var(--sky)"><h3>Mail from your other computers</h3>
+    <p>Old mail imported on one computer can join your others: Import from an Eleonora Backup brings the accounts you
+    choose from another computer's backup into this library, without replacing anything and leaving out what's already
+    here.</p></div>
+  <div class="toolrow" style="--c:var(--sky)"><h3>Pasted pictures, both ways</h3>
+    <p>Messages from Apple Mail with pictures pasted into them show whole, each picture where it was pasted. And a
+    picture or file you copied pastes into your own message from the right-click menu as well as with Ctrl+V.</p></div>
   <div class="toolrow" style="--c:var(--sign)"><h3>Signed and encrypted mail, and much more</h3>
     <p>S/MIME signing and encryption that works with Outlook, Apple Mail, and Thunderbird. Checks before sending (a
     missing attachment, words that look like spam), Send Separately, Shred, Find Attachments, reminders on messages,
@@ -372,6 +382,21 @@ underneath.</p>
     Applications; it then updates itself.</td></tr>
 <!-- /eleonora-mac --><!-- eleonora-linux -->
   <tr id="linux"><th>Linux</th><td>Version {{eleonora_linux_version}}, for Ubuntu 24.04, Debian 13, Fedora 40, or newer.
+    <b>Install with one line:</b> paste this into a terminal (Ubuntu, Debian, Linux Mint, Fedora, and the like; PCs and
+    ARM64 alike). It picks the right package for your computer and asks for your password:
+    <button type="button" class="btn quiet copy-btn" data-copy="linux-install">Copy</button>
+    <div class="code" id="linux-install">if command -v apt &gt;/dev/null; then wget -qO /tmp/eleonora.deb https://software.planet.net/downloads/eleonora_$(dpkg --print-architecture).deb &amp;&amp; sudo apt update &amp;&amp; sudo apt install -y /tmp/eleonora.deb; else sudo dnf install -y https://software.planet.net/downloads/eleonora.$(uname -m).rpm; fi</div>
+    Or download a package yourself.
+    <script>
+    document.querySelectorAll(".copy-btn").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var text = document.getElementById(b.dataset.copy).textContent.replace(/\s+/g, " ").trim();
+        navigator.clipboard.writeText(text).then(function () {
+          b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 2000);
+        }, function () { b.textContent = "Select the line and copy it"; });
+      });
+    });
+    </script>
     For PCs (x86-64): <a href="downloads/Eleonora-x86_64.AppImage">AppImage</a>,
     <a href="downloads/eleonora_amd64.deb">.deb</a>, <a href="downloads/eleonora.x86_64.rpm">.rpm</a>.
     For ARM64 computers (such as a Raspberry Pi 5): <a href="downloads/Eleonora-aarch64.AppImage">AppImage</a>,
