@@ -56,7 +56,6 @@ from planetpdf.ui.viewer.overlays import (
     MarkupOverlay,
     RubberBand,
     SelectionBox,
-    SignatureLook,
 )
 from planetpdf.ui.viewer.qimage import to_pixmap
 
@@ -916,15 +915,14 @@ class PageView(QGraphicsView):
         for page, entries in self._field_data.items():
             if not 0 <= page < len(self._items):
                 continue
-            for key, rect, fillable, *more in entries:  # (optional 4th: "dropdown" / "signature")
+            for key, rect, fillable, *more in entries:  # (optional 4th: "dropdown" / "signature"; an unsigned signature
+                # field shows its own stored look: core.render.stored_signature_looks)
                 look = more[0] if more else ""
                 self._field_items[key] = FieldOverlay(key, rect, self._items[page], fillable, look)
                 self._field_items[key].setVisible(self._fields_interactive)
                 if look in ("dropdown", "dropdown-empty", True):  # its ▾, in every mode (not in the PDF)
                     hint = "Choose…" if look == "dropdown-empty" else ""
                     self._drop_arrows.append(DropArrow(self._items[page], rect, hint))
-                elif look == "signature":  # an unsigned one: as other viewers show it
-                    self._drop_arrows.append(SignatureLook(self._items[page], rect))
         if self._focused_field not in self._field_items:
             self._focused_field = None
         self._update_field_states()

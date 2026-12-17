@@ -146,7 +146,9 @@ def image_file_names(target: Path, pages: Sequence[int], fmt: ExportFormat) -> l
 
 
 def _render(doc: pymupdf.Document, index: int, dpi: int) -> pymupdf.Pixmap:
-    pix = doc[index].get_pixmap(dpi=dpi, alpha=False, annots=True)
+    from planetpdf.core.render import pixmap
+
+    pix = pixmap(doc[index], dpi=dpi, alpha=False, annots=True)
     pix.set_dpi(dpi, dpi)
     return pix
 

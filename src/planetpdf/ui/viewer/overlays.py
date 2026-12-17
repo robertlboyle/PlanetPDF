@@ -87,41 +87,6 @@ class DropArrow(QGraphicsRectItem):
         painter.restore()
 
 
-class SignatureLook(QGraphicsRectItem):
-    """An unsigned signature field as other viewers and printouts show it (the box with a
-    line and "Sign here" that PlanetPDF stores: ``fields.draw_empty_signature``). MuPDF
-    always draws its own red "SIGN" tag instead (sideways on turned pages), so the view
-    covers that with the real look (fields show as in the final PDF)."""
-
-    def __init__(self, parent: QGraphicsItem, field_rect: QRectF) -> None:
-        super().__init__(field_rect, parent)
-        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
-        self.setZValue(0.4)
-
-    def boundingRect(self) -> QRectF:
-        return self.rect().adjusted(-1.5, -1.5, 1.5, 1.5)  # (MuPDF's tag reaches just past the box)
-
-    def paint(self, painter, option, widget=None) -> None:
-        r = self.rect()
-        painter.save()
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("white"))
-        painter.drawRect(r.adjusted(-1.5, -1.5, 1.5, 1.5))  # (covers MuPDF's tag entirely)
-        painter.setPen(QPen(QColor(89, 89, 89), 0))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
-        size = max(3.0, min(8.0, r.height() * 0.22))
-        base = r.bottom() - max(size * 1.4, r.height() * 0.28)
-        painter.setPen(QPen(QColor(140, 140, 140), 0.6))
-        painter.drawLine(QPointF(r.left() + 4, base), QPointF(r.right() - 4, base))
-        font = QFont("Arial")
-        font.setPixelSize(max(1, round(size)))
-        painter.setFont(font)
-        painter.setPen(QColor(115, 115, 115))
-        painter.drawText(QPointF(r.left() + 4, base + size + 1), "Sign here")
-        painter.restore()
-
-
 class FieldOverlay(QGraphicsRectItem):
     """A clickable form-field area. Tinted when field highlighting is on."""
 

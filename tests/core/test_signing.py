@@ -315,3 +315,40 @@ def test_revocation_set_by_policy_says_so(pdf_copy, provider, tmp_path):
     _source, target = _sign(pdf_copy, provider, tmp_path)
     [status] = validate_signatures(target, FileTrustStore(tmp_path / "t"), revocation_locked=True)
     assert "administrator" in status.summary and "Preferences" not in status.summary
+
+
+
+
+def test_drawing_an_unsigned_field_leaves_a_signed_file_unchanged(pdf_copy, provider, tmp_path):
+    """Unsigned signature fields are drawn with their own stored look (``render.stored_signature_looks``
+    sets their /FT aside while drawing). A later incremental save then reports the same about the
+    earlier signature whether or not the pages were drawn."""
+    from planetpdf.core.render import render_page
+
+    source = pdf_copy("text.pdf")
+    with_field = tmp_path / "with-field.pdf"
+    with pymupdf.open(source) as doc:
+        widget = pymupdf.Widget()
+        widget.field_type = pymupdf.PDF_WIDGET_TYPE_SIGNATURE
+        widget.field_name = "Later"
+        widget.rect = pymupdf.Rect(320, 700, 520, 760)
+        doc[0].add_widget(widget)
+        doc.save(with_field)
+
+    def saved_after(drawn: bool):
+        target = tmp_path / f"signed-{drawn}.pdf"
+        sign_pdf(with_field, target, provider, 0, (72, 600, 300, 680), SignOptions(reason="Approval"))
+        session = PdfSession.open(target)
+        if drawn:
+            render_page(session, 0, 0.5)
+        session.doc[0].add_text_annot((400, 100), "added later")  # (a later change: an incremental save)
+        session.mark_modified()
+        session.save()
+        session.close()
+        with pymupdf.open(target) as doc:
+            later = next(w for w in doc[0].widgets() if w.field_name == "Later")
+            assert doc.xref_get_key(later.xref, "FT") == ("name", "/Sig")
+        [status] = validate_signatures(target, FileTrustStore(tmp_path / "t"))
+        return status.intact, status.changes_after, status.verdict
+
+    assert saved_after(True) == saved_after(False)

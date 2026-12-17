@@ -232,7 +232,6 @@ def test_editors_use_the_fields_own_text_size_and_signature_fields_look_final(qa
     from planetpdf.core.document import PdfSession
     from planetpdf.core.forms import design as D
     from planetpdf.ui.forms_controller import appearance_text_size
-    from planetpdf.ui.viewer.overlays import SignatureLook
 
     doc = pymupdf.open()
     doc.new_page(width=612, height=792)
@@ -254,7 +253,20 @@ def test_editors_use_the_fields_own_text_size_and_signature_fields_look_final(qa
         win.forms.activate(key)
         editor = _editor_widget(win)
         assert f"font-size: {drawn:.2f}px" in editor.styleSheet() and "Arial" in editor.styleSheet()
-        assert any(isinstance(item, SignatureLook) for item in win.view._drop_arrows)
+        # the unsigned signature field shows its stored "Sign here" look, never MuPDF's red tag
+        from planetpdf.core.render import render_page
+
+        page = render_page(win.session, 0, 2.0)
+        red = 0
+        for y in range(240, 320):
+            row = page.samples[y * page.stride: y * page.stride + page.width * 3]
+            red += sum(1 for x in range(144, 544) if row[3 * x] > 200 and row[3 * x + 1] < 140 and row[3 * x + 2] < 120)
+        assert red == 0
+        from planetpdf.core.render import stored_signature_looks
+
+        page0 = win.session.doc[0]
+        with stored_signature_looks(page0):
+            assert "Sign here" in page0.get_text(clip=(72, 120, 272, 160))
     finally:
         win.undo_stack.setClean()
         win.close()
